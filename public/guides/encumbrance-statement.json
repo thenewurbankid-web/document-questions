@@ -1,0 +1,356 @@
+{
+ "name": "Encumbrance statement (Andhra Pradesh and Telangana)",
+ "match": "STATEMENT OF ENCUMBRANCE ON PROPERTY",
+ "breaksWords": true,
+ "columns": {
+  "no": "^Sl\\.? ?No",
+  "property": "Description of property",
+  "date": "Reg\\.? ?Date",
+  "nature": "Nature",
+  "parties": "Name of Parties",
+  "doc": "Vol/Pg"
+ },
+ "thing": {
+  "column": "doc",
+  "pattern": "^(\\d+)/(\\d{4}) ?\\[([A-Z@]?\\d*)\\]",
+  "name": "Deed-$1-$2",
+  "extra": {
+   "group": 3,
+   "unless": "^[1@]$"
+  },
+  "apart": "office"
+ },
+ "types": [
+  {
+   "column": "nature",
+   "pattern": "^01\\d\\d|Sale Deed",
+   "type": "sale-deed"
+  },
+  {
+   "column": "nature",
+   "pattern": "^02\\d\\d|Mortgage|Deposit of Tit",
+   "type": "mortgage-deed"
+  },
+  {
+   "column": "nature",
+   "pattern": "^03\\d\\d|Gift",
+   "type": "gift-deed"
+  },
+  {
+   "column": "nature",
+   "pattern": "^04\\d\\d|Partition",
+   "type": "partition-deed"
+  },
+  {
+   "column": "nature",
+   "pattern": "^05\\d\\d|Receipt|Release",
+   "type": "receipt"
+  }
+ ],
+ "otherwise": "other-deed",
+ "fields": [
+  {
+   "property": "date",
+   "column": "date",
+   "lines": true,
+   "pattern": "\\(R\\)\\s*(\\d\\d-\\d\\d-\\d{4})",
+   "kind": "date"
+  },
+  {
+   "property": "execution-date",
+   "column": "date",
+   "lines": true,
+   "pattern": "\\(E\\)\\s*(\\d\\d-\\d\\d-\\d{4})",
+   "kind": "date"
+  },
+  {
+   "property": "seller",
+   "column": "parties",
+   "pattern": "\\d+\\.\\s*\\(EX\\)\\s*(.*?)(?:\\((?:Fe)?male\\))?(?:\\s*\\[R\\].*?)?(?=\\s*\\d+\\.\\s*\\([A-Z]{2}\\)|$)",
+   "each": true,
+   "kind": "name",
+   "onlyTypes": [
+    "sale-deed"
+   ]
+  },
+  {
+   "property": "buyer",
+   "column": "parties",
+   "pattern": "\\d+\\.\\s*\\(CL\\)\\s*(.*?)(?:\\((?:Fe)?male\\))?(?:\\s*\\[R\\].*?)?(?=\\s*\\d+\\.\\s*\\([A-Z]{2}\\)|$)",
+   "each": true,
+   "kind": "name",
+   "onlyTypes": [
+    "sale-deed"
+   ]
+  },
+  {
+   "property": "party",
+   "column": "parties",
+   "pattern": "\\d+\\.\\s*\\([A-Z]{2}\\)\\s*(.*?)(?:\\((?:Fe)?male\\))?(?:\\s*\\[R\\].*?)?(?=\\s*\\d+\\.\\s*\\([A-Z]{2}\\)|$)",
+   "each": true,
+   "kind": "name",
+   "notTypes": [
+    "sale-deed"
+   ]
+  },
+  {
+   "property": "plot",
+   "column": "property",
+   "within": "^(?:(?!Bound).)*?PLOT\\s*:\\s*(.*?)\\s*(?=HOUSE\\s*:|EXTENT\\s*:|BUILT\\s*:|Bound|$)",
+   "pattern": "(\\d+)",
+   "each": true,
+   "kind": "name",
+   "prefix": "Plot"
+  },
+  {
+   "property": "split-plot",
+   "column": "property",
+   "within": "^(?:(?!Bound).)*?PLOT\\s*:\\s*(.*?)\\s*(?=HOUSE\\s*:|EXTENT\\s*:|BUILT\\s*:|Bound|$)",
+   "pattern": "(\\d+)\\s*PART",
+   "each": true,
+   "kind": "name",
+   "prefix": "Plot"
+  },
+  {
+   "property": "survey",
+   "column": "property",
+   "within": "SURVEY\\s*:\\s*(.*?)\\s*(?=PLOT\\s*:|HOUSE\\s*:|EXTENT\\s*:|BUILT\\s*:|Bound|$)",
+   "pattern": "(?:^|\\s)(\\d+)\\S*",
+   "each": true,
+   "kind": "name",
+   "prefix": "Survey"
+  },
+  {
+   "property": "survey-part",
+   "column": "property",
+   "within": "SURVEY\\s*:\\s*(.*?)\\s*(?=PLOT\\s*:|HOUSE\\s*:|EXTENT\\s*:|BUILT\\s*:|Bound|$)",
+   "pattern": "(?:^|\\s)(\\d+[/-]\\w+)",
+   "each": true,
+   "kind": "name",
+   "prefix": "Survey"
+  },
+  {
+   "property": "area",
+   "column": "property",
+   "pattern": "EXTENT\\s*:\\s*([\\d.]+)\\s*(SQ\\.?\\s*Yds|SQ\\.?\\s*FT|Acres)?",
+   "kind": "num",
+   "unitGroup": 2,
+   "units": {
+    "sqyd": "sqyd",
+    "sqft": "sqft",
+    "acre": "acre"
+   }
+  },
+  {
+   "property": "built-area",
+   "column": "property",
+   "pattern": "BUILT\\s*:\\s*([\\d.]+)\\s*SQ\\.?\\s*FT",
+   "kind": "num",
+   "unit": "sqft"
+  },
+  {
+   "property": "village",
+   "column": "property",
+   "pattern": "VILL/COL\\s*:\\s*([A-Za-z ]+)",
+   "kind": "name"
+  },
+  {
+   "property": "locality",
+   "column": "property",
+   "pattern": "VILL/COL\\s*:\\s*(.*?)\\s*(?=W-B)",
+   "kind": "text"
+  },
+  {
+   "property": "ward",
+   "column": "property",
+   "pattern": "W-B\\s*:\\s*(\\d+\\s*-\\s*\\d+)",
+   "kind": "text"
+  },
+  {
+   "property": "house",
+   "column": "property",
+   "within": "HOUSE\\s*:\\s*(.*?)\\s*(?=EXTENT\\s*:|BUILT\\s*:|Bound|$)",
+   "pattern": "(\\d[\\w-]*)",
+   "each": true,
+   "kind": "name",
+   "prefix": "House"
+  },
+  {
+   "property": "boundary",
+   "column": "property",
+   "pattern": "Bound[a-z]*\\s*:\\s*(.*?)\\s*(?=Link Doct|$)",
+   "kind": "text"
+  },
+  {
+   "property": "earlier-deed",
+   "column": "property",
+   "pattern": "Link Doct\\s*:\\s*(\\d+/\\d{4})(?: of SRO \\d+)?",
+   "each": true,
+   "kind": "name",
+   "prefix": "Deed"
+  },
+  {
+   "property": "market-value",
+   "column": "nature",
+   "lines": true,
+   "pattern": "Mkt\\.?\\s*Value\\s*:\\s*Rs\\.?\\s*([\\d\\s,]+)",
+   "kind": "num",
+   "unit": "INR"
+  },
+  {
+   "property": "price",
+   "column": "nature",
+   "lines": true,
+   "pattern": "Cons\\.?\\s*Value\\s*:\\s*Rs\\.?\\s*([\\d\\s,]+)",
+   "kind": "num",
+   "unit": "INR"
+  },
+  {
+   "property": "nature",
+   "column": "nature",
+   "pattern": "^\\d{4}(.*?)(?=Mkt)",
+   "kind": "text"
+  },
+  {
+   "property": "office",
+   "column": "doc",
+   "pattern": "of ?SRO.*?\\((\\d+)\\)",
+   "kind": "name",
+   "prefix": "Office"
+  },
+  {
+   "property": "volume",
+   "column": "doc",
+   "lines": true,
+   "pattern": "CD_Volume:\\s*(\\d+)",
+   "kind": "name",
+   "prefix": "Volume"
+  }
+ ],
+ "phrases": [
+  {
+   "say": [
+    "sold by",
+    "sale by",
+    "seller",
+    "vendor"
+   ],
+   "type": "sale-deed",
+   "property": "seller"
+  },
+  {
+   "say": [
+    "sold to",
+    "bought by",
+    "purchased by",
+    "buyer",
+    "purchaser"
+   ],
+   "type": "sale-deed",
+   "property": "buyer"
+  },
+  {
+   "say": [
+    "sold",
+    "sale",
+    "sales",
+    "sell",
+    "sells",
+    "selling"
+   ],
+   "type": "sale-deed",
+   "before": "seller"
+  },
+  {
+   "say": [
+    "buy",
+    "bought",
+    "buys",
+    "purchased"
+   ],
+   "type": "sale-deed",
+   "before": "buyer"
+  },
+  {
+   "say": [
+    "mortgaged",
+    "mortgage",
+    "mortgages",
+    "loan",
+    "loans"
+   ],
+   "type": "mortgage-deed"
+  },
+  {
+   "say": [
+    "extent",
+    "area"
+   ],
+   "property": "area"
+  },
+  {
+   "say": [
+    "consideration",
+    "price",
+    "sale value",
+    "amount"
+   ],
+   "property": "price"
+  },
+  {
+   "say": [
+    "survey number",
+    "survey no",
+    "sy no"
+   ],
+   "property": "survey"
+  }
+ ],
+ "rules": [
+  "Every sale-deed is a deed.",
+  "Every mortgage-deed is a deed.",
+  "Every gift-deed is a deed.",
+  "Every partition-deed is a deed.",
+  "Every other-deed is a deed.",
+  "If a plot X is a plot of a sale-deed then X is sold."
+ ],
+ "ignore": [
+  "Government of Andhra Pradesh",
+  "Registration and Stamps Department",
+  "STATEMENT OF ENCUMBRANCE",
+  "^Disclaimer",
+  "^\\d\\. (This Report|Boundaries|The encumbrances|All efforts|In case|Result)",
+  "^(result|Registration)\\.$",
+  "Asking Bribe",
+  "^Print|^Home",
+  "having searched for a statement",
+  "^(Date|App No|Statement No|Village|Ward|Survey No|House N|Plot No|Extent|Built|Flat|Apartm|Bounded|South|East|West)"
+ ],
+ "count": {
+  "pattern": "'?(\\d+)\\s*out of\\s*(\\d+)\\s*are included",
+  "read": 1,
+  "total": 2
+ },
+ "labels": [
+  {
+   "column": "no",
+   "pattern": "^.*$"
+  },
+  {
+   "column": "doc",
+   "pattern": "^0/0"
+  },
+  {
+   "column": "date",
+   "pattern": "\\(P\\)\\s*\\d\\d-\\d\\d-\\d{4}"
+  },
+  {
+   "column": "property",
+   "pattern": "(SURVEY|PLOT|HOUSE|EXTENT|BUILT)\\s*:( ?\\.)?|W-B\\s*:"
+  },
+  {
+   "column": "nature",
+   "pattern": "^\\d{4}|Mkt\\.?\\s*Value\\s*:\\s*Rs\\.?|Cons\\.?\\s*Value\\s*:\\s*Rs\\.?"
+  }
+ ]
+}

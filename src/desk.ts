@@ -1,0 +1,107 @@
+import { Cause, Effect, Exit } from "effect"
+import { useSyncExternalStore } from "react"
+import { factAce, plural, readable } from "./core/ace.ts"
+import { type Context, withStanding } from "./core/flows.ts"
+import { build, type Edits, noEdits, type Project } from "./core/project.ts"
+import { all, amount, type Answer, fmt, type Query, type Rule, run, vocab } from "./core/query.ts"
+import { suggestions } from "./core/suggest.ts"
+import type { Doc, Drawing, Fact, Guide, Sentence, Src } from "./core/types.ts"
+import { Files, Kb, runtime, Store } from "./services.ts"
+
+export type View = "search" | "file" | "facts" | "table" | "doubts"
+export interface Answered extends Omit<Answer, "proof"> { readonly sources: ReadonlyArray<Sentence> }
+export interface Side { readonly title: string; readonly head: ReadonlyArray<string>; readonly rows: ReadonlyArray<ReadonlyArray<string>>; readonly sources: ReadonlyArray<Sentence> }
+export interface State {
+  readonly docs: ReadonlyArray<Doc>; readonly guides: ReadonlyArray<Guide>; readonly own: ReadonlyArray<Guide>; readonly edits: Edits
+  readonly memory: Record<string, string>; readonly standing: ReadonlyArray<Rule>
+  readonly project: Project; readonly ctx: Context; readonly rejected: ReadonlyMap<number, string>
+  readonly busy: string; readonly errors: ReadonlyArray<string>
+  readonly view: View; readonly open?: { readonly doc: string; readonly page: number; readonly words: ReadonlyArray<number>; readonly shape?: string }
+}
+const none = build([], [], noEdits), emptyV = vocab([])
+let state: State = { docs: [], guides: [], own: [], edits: noEdits, memory: {}, standing: [], project: none, ctx: { v: emptyV, project: none, memory: {}, standing: [], suggest: () => [] }, rejected: new Map(), busy: "Starting", errors: [], view: "search" }
+const listeners = new Set<() => void>()
+const put = (p: Partial<State>) => { state = { ...state, ...p }; if (p.memory || p.standing) state = { ...state, ctx: { ...state.ctx, memory: state.memory, standing: state.standing } }; listeners.forEach((l) => l()) }
+export const useDesk = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, () => state)
+export const now = () => state
+const blobs = new Map<string, Blob>()
+
+const save = () => runtime.runPromise(Effect.gen(function* () { const s = yield* Store; yield* s.save({ docs: state.docs, guides: state.own, edits: state.edits, memory: state.memory, standing: state.standing }) }))
+const failed = (e: Cause.Cause<unknown>) => { const x = Cause.squash(e) as Error; return x?.message ?? String(x) }
+
+let chain: Promise<void> = Promise.resolve()
+/** Turns files and edits into ACE sentences, gives them to the reasoner, and reads back what it now knows. */
+const rebuild = () => chain = chain.then(async () => {
+  put({ busy: "Turning files into facts" }); await new Promise((r) => setTimeout(r, 20))
+  const project = build(state.docs, [...state.guides, ...state.own], state.edits)
+  const out = await runtime.runPromiseExit(Effect.gen(function* () { return yield* (yield* Kb).load(project.dictionary, project.sentences.map((s) => [s.id, s.text] as const)) }))
+  if (Exit.isFailure(out)) { put({ project, busy: "", errors: [...state.errors, `The reasoner failed: ${failed(out.cause)}`] }); return }
+  const v = vocab(out.value.triples)
+  put({ project, rejected: out.value.rejected, ctx: { v, project, memory: state.memory, standing: state.standing, suggest: suggestions(v) }, busy: "" })
+  await save()
+})
+
+export const desk = {
+  start: async () => {
+    const out = await runtime.runPromiseExit(Effect.gen(function* () { const f = yield* Files, s = yield* Store; return { guides: yield* f.guides, saved: yield* s.load } }))
+    if (Exit.isFailure(out)) { put({ busy: "", errors: [failed(out.cause)] }); return }
+    const s = out.value.saved
+    put({ guides: out.value.guides, ...(s ? { docs: s.docs, own: s.guides, edits: { ...noEdits, ...s.edits }, memory: s.memory, standing: s.standing ?? [] } : {}) })
+    await rebuild()
+  },
+  add: async (files: ReadonlyArray<File>) => {
+    if (!files.length) return
+    put({ busy: `Reading ${files.length === 1 ? files[0]!.name : `${files.length} files`}`, errors: [] })
+    const r = await runtime.runPromiseExit(Effect.gen(function* () {
+      const f = yield* Files, s = yield* Store, got = yield* f.read(files, (busy) => put({ busy }))
+      for (const d of got.docs) { blobs.set(d.doc.id, d.blob); yield* s.keep(d.doc.id, d.blob) }
+      return got
+    }))
+    if (Exit.isFailure(r)) { put({ busy: "", errors: [failed(r.cause)] }); return }
+    put({ docs: [...state.docs, ...r.value.docs.map((d) => d.doc)], own: [...state.own, ...r.value.guides], errors: r.value.errors.map((e) => `${e.file}: ${e.message}`) })
+    await rebuild()
+  },
+  remove: async (id: string) => { blobs.delete(id); await runtime.runPromise(Effect.gen(function* () { yield* (yield* Store).drop(id) })); put({ docs: state.docs.filter((d) => d.id !== id), ...(state.open?.doc === id ? { open: undefined, view: "search" as const } : {}) }); await rebuild() },
+  clear: async () => { for (const d of state.docs) await runtime.runPromise(Effect.gen(function* () { yield* (yield* Store).drop(d.id) })); blobs.clear(); put({ docs: [], own: [], edits: noEdits, memory: {}, standing: [], open: undefined, view: "search", errors: [] }); await rebuild() },
+  blob: async (id: string) => { const b = blobs.get(id) ?? await runtime.runPromise(Effect.gen(function* () { return yield* (yield* Store).blob(id) })); if (b) blobs.set(id, b); return b },
+  edit: (f: (e: Edits) => Edits) => { put({ edits: f(state.edits) }); return rebuild() },
+  addFact: (fact: Fact, replaces: ReadonlyArray<string> = []) => desk.addText(factAce(fact), fact.src, replaces, fact),
+  addText: (text: string, src: ReadonlyArray<Src> = [], replaces: ReadonlyArray<string> = [], fact?: Fact) => desk.edit((e) => ({ ...e,
+    added: [...e.added.filter((a) => a.text !== text && !replaces.includes(a.text)), { text, src, ...(fact ? { fact } : {}) }], removed: [...e.removed.filter((r) => r !== text), ...replaces.filter((r) => r !== text)] })),
+  removeText: (text: string) => desk.edit((e) => ({ ...e, added: e.added.filter((a) => a.text !== text), removed: [...e.removed.filter((r) => r !== text), text] })),
+  same: (a: string, b: string) => desk.edit((e) => ({ ...e, same: [...e.same, [a, b]], apart: e.apart.filter((x) => x !== [a, b].sort().join("|")) })),
+  apart: (x: string, others: ReadonlyArray<string>) => desk.edit((e) => ({ ...e, same: e.same.filter(([a, b]) => a !== x && b !== x), apart: [...e.apart, ...others.filter((o) => o !== x).map((o) => [x, o].sort().join("|"))] })),
+  settle: (id: string) => desk.edit((e) => ({ ...e, settled: [...e.settled, id] })),
+  draw: (doc: string, d: Drawing) => desk.edit((e) => ({ ...e, drawings: { ...e.drawings, [doc]: d } })),
+  remember: (k: string, v: string) => { put({ memory: { ...state.memory, [k]: v } }); void save() },
+  forget: () => { put({ memory: {} }); void save() },
+  standing: (r: ReadonlyArray<Rule>) => { put({ standing: r }); void save() },
+  show: (view: View) => put({ view }),
+  openDoc: (doc: string, page = 0) => put({ view: "file", open: { doc, page, words: [] } }),
+  openSrc: (s: Src) => put({ view: "file", open: s }),
+  say: (busy: string) => put({ busy }),
+  dismiss: () => put({ errors: [] })
+}
+
+const sentencesOf = (ids: Iterable<number>) => [...new Set(ids)].map((i) => state.project.sentences[i]).filter((s): s is Sentence => !!s)
+export const answer = async (q: Query): Promise<Answered> => {
+  const { v } = state.ctx
+  const { proof, ...a } = await runtime.runPromise(Effect.gen(function* () { const kb = yield* Kb; return yield* run(q, v, kb.ask) }).pipe(Effect.catch((e) => Effect.succeed({ query: q, headline: `The reasoner failed: ${e.message}`, detail: [], things: [], records: [], ace: [], steps: [], proof: [] } as Answer))))
+  return { ...a, sources: sentencesOf(proof) }
+}
+export const record = (x: string): Side => {
+  const all = [...state.ctx.v.byThing.values()].flat(), own = all.filter((t) => t[0] === x), named = all.filter((t) => t[2] === x && t[0] !== x)
+  const group = new Map<string, Set<string>>(); const add = (k: string, s: string) => group.set(k, (group.get(k) ?? new Set()).add(s))
+  for (const t of own) { const m = amount(t[2]); add(t[1] === "type" ? "is a" : t[1] === "quality" ? "is" : readable(t[1]), m ? fmt(m.n, m.u) : readable(t[2])) }
+  for (const t of named) add(`${readable(t[1])} of`, readable(t[0]))
+  return { title: readable(x), head: ["", ""], rows: [...group].map(([k, s]) => [k, [...s].join(", ")]), sources: sentencesOf([...own, ...named].flatMap((t) => t[3])) }
+}
+export const compare = async (field: string, a: string, b: string): Promise<Side> => {
+  const [t, p] = field.split(":") as [string, string], title = `${readable(a)} and ${readable(b)}`
+  if (t === "type") { const x = record(a), y = record(b), keys = [...new Set([...x.rows, ...y.rows].map((r) => r[0]!))]; return { title, head: ["", readable(a), readable(b)], rows: keys.map((k) => [k, x.rows.find((r) => r[0] === k)?.[1] ?? "", y.rows.find((r) => r[0] === k)?.[1] ?? ""]), sources: [...x.sources, ...y.sources] } }
+  const type = state.ctx.v.types.get(t)!, props = [...type.props.values()].filter((q) => q.things > type.things.size * 0.3 && q.name !== p)
+  const qs: Array<[string, Omit<Query, "where">]> = [[`Number of ${readable(plural(t))}`, { find: t, want: "count" }], ...props.filter((q) => q.kind === "num").map((q): [string, Omit<Query, "where">] => [`Total ${readable(q.name)}`, { find: t, want: "sum", of: q.name }]), ...props.filter((q) => q.kind === "name" && q.multi).slice(0, 4).map((q): [string, Omit<Query, "where">] => [`Different ${readable(plural(q.name))}`, { find: q.name, via: t, want: "count" }])]
+  const rows: Array<Array<string>> = [], src = new Map<string, Sentence>()
+  for (const [label, q] of qs) { const row = [label]; for (const x of [a, b]) { const r = await answer(withStanding({ ...q, where: all({ field: p, operator: "=", value: x }) }, state.ctx)); row.push(r.headline); for (const s of r.sources) src.set(s.text, s) } rows.push(row) }
+  return { title, head: ["", readable(a), readable(b)], rows, sources: [...src.values()] }
+}

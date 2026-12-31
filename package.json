@@ -1,0 +1,44 @@
+{
+  "name": "document-questions",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --no-warnings test/run.ts"
+  },
+  "dependencies": {
+    "@annotorious/annotorious": "^3.10.1",
+    "@techstark/opencv-js": "^5.0.0-release.1",
+    "compromise": "^14.22.1",
+    "downshift": "^9.7.7",
+    "effect": "^4.2.3",
+    "fflate": "^0.8.4",
+    "idb-keyval": "^6.3.0",
+    "mammoth": "^1.13.1",
+    "minisearch": "^7.3.0",
+    "papaparse": "^5.7.2",
+    "pdfjs-dist": "^6.5.438",
+    "pyodide": "^314.0.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-querybuilder": "^8.29.4",
+    "read-excel-file": "^9.3.34",
+    "tabulator-tables": "^6.7.1",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@types/node": "^26.6.12",
+    "@types/papaparse": "^5.5.3",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/tabulator-tables": "^6.3.7",
+    "@vitejs/plugin-react": "^6.4.0",
+    "swipl-wasm": "^8.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
