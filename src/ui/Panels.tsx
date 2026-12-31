@@ -12,7 +12,7 @@ export const FilesPane = () => {
   const { docs, project, errors, open, view, busy, edits, suggested } = useDesk(), pick = useRef<HTMLInputElement>(null), [over, setOver] = useState(false)
   return <aside className={`files${over ? " over" : ""}`} aria-label="Files" onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void desk.add([...e.dataTransfer.files]) }}>
     <input ref={pick} type="file" multiple hidden onChange={(e) => { void desk.add([...(e.target.files ?? [])]); e.target.value = "" }} />
-    <button className="primary" disabled={!!busy} onClick={() => pick.current?.click()}>Add files</button><p className="dim">or drop them here. PDF, pictures, Excel, CSV, Word, text, zip.</p>
+    <button className="primary" disabled={!!busy} onClick={() => pick.current?.click()}>Add files or a zip</button><p className="dim">PDF, pictures, Excel, CSV, Word, text, or a zip of them. They stay in this browser, also for next time.</p>
     {errors.map((e) => <p key={e} className="error">{e} <button className="link" onClick={desk.dismiss}>Dismiss</button></p>)}
     <ul>{docs.map((d) => { const c = project.cover.get(d.id), copy = project.copies.get(d.id), pct = (n: number) => `${n > 0 && n < 0.01 ? "<1" : Math.round(n * 100)}%`, hints = suggested.filter((s) => s.doc === d.id).length, named = edits.drawings[d.id]?.marks.filter((m) => m.name && m.kind).length ?? 0
       return <li key={d.id} className={view === "file" && open?.doc === d.id ? "on" : ""}><button className="doc" onClick={() => desk.openDoc(d.id)}><b>{d.name}</b>

@@ -12,5 +12,6 @@ let ready
 self.onmessage = async (e) => {
   const { id, arg } = e.data
   try { ready ??= start(); const f = await ready; self.postMessage({ id, ok: JSON.parse(f(new Uint8Array(arg))) }) }
-  catch (err) { self.postMessage({ id, error: String(err?.message ?? err).trim().split("\n").pop() }) }
+  catch (err) { if (!(await ready?.catch(() => undefined))) ready = undefined // try the download again next time
+    self.postMessage({ id, error: String(err?.message ?? err).trim().split("\n").pop() }) }
 }

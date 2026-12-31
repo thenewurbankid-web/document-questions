@@ -16,7 +16,7 @@ export const Chat = () => {
   const { ctx, standing, busy } = useDesk()
   const [log, setLog] = useState<ReadonlyArray<Msg>>([intro]), [text, setText] = useState(""), [waiting, setWaiting] = useState<Waiting>(), [working, setWorking] = useState(false)
   const end = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null)
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }) }, [log, working])
+  useEffect(() => { const log = end.current?.closest(".log"); if (log) log.scrollTop = log.scrollHeight }, [log, working])
   const post = (m: Omit<Msg, "id">) => setLog((l) => [...l, { ...m, id: ++id }])
   const tool = (lines: ReadonlyArray<string>, more: Partial<Msg> = {}) => post({ from: "tool", lines, ...more })
 

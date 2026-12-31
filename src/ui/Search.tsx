@@ -22,7 +22,7 @@ type Template = "exact" | "similar" | "gaps"
 const wants: Array<[Want, string]> = [["count", "Count"], ["list", "List"], ["sum", "Add up"], ["average", "Average"], ["max", "Largest"], ["min", "Smallest"]]
 
 export const Search = () => {
-  const { ctx, standing } = useDesk(), { v } = ctx, mains = useMemo(() => mainTypes(v), [v])
+  const { ctx, standing, busy } = useDesk(), { v } = ctx, mains = useMemo(() => mainTypes(v), [v])
   const [template, setTemplate] = useState<Template>("exact"), [q, setQ] = useState<Query>(), [res, setRes] = useState<Answered>(), [note, setNote] = useState<{ lines: ReadonlyArray<string>; options?: ReadonlyArray<Option>; key?: string; text?: string }>(), [text, setText] = useState("")
   const first = mains[0]?.name, query: Query | undefined = q && (v.types.has(q.via ?? q.find)) ? q : first ? { find: first, want: "count", where: all() } : undefined
   const full = useMemo(() => query && withStanding({ ...query, similar: template === "similar" }, ctx), [q, first, template, ctx])
@@ -44,7 +44,7 @@ export const Search = () => {
   }
   const [hot, setHot] = useState(-1), go = () => { const x = items[hot], t = text.trim(); setText(""); setHot(-1); if (x) take(x.query); else if (t) enter(t) }
   const box = useCombobox({ items, inputValue: text, isOpen: true, itemToString: (x) => x?.text ?? "", selectedItem: null, highlightedIndex: hot, onHighlightedIndexChange: (c) => setHot(c.highlightedIndex ?? -1), onSelectedItemChange: (c) => { if (c.selectedItem) { take(c.selectedItem.query); setText(""); setHot(-1) } } })
-  if (!query || !full) return <div className="empty"><h2>Add a file to begin</h2><p>Drop PDFs, pictures, spreadsheets, Word or text files on the left. They are read in this browser and never leave your computer.</p></div>
+  if (!query || !full) return <div className="empty">{busy && busy !== "Starting" ? <><h2>Reading your files</h2><p>{busy}…</p><p>The first time can take a few minutes on a phone. Keep this page open.</p></> : <><h2>Add a file to begin</h2><p>Use the green button, or drop files on it. A zip works too, such as one saved from WhatsApp. Files are read in this browser and never leave your device.</p></>}</div>
   const base = query.via ?? query.find, t = v.types.get(base)!, fields = fieldsOf(v, base)
   const subjects = mains.flatMap((m) => [{ k: m.name, label: readable(plural(m.name)) }, ...[...m.props.values()].filter((p) => p.kind === "name" && p.values.size > 1).map((p) => ({ k: `${p.name}@${m.name}`, label: `${readable(plural(p.name))} in ${readable(plural(m.name))}` }))])
   const nums = [...new Set([...(v.types.get(query.find)?.props.values() ?? []), ...t.props.values()].filter((p) => p.kind === "num").map((p) => p.name))]

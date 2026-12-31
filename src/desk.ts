@@ -63,13 +63,16 @@ export const desk = {
   add: async (files: ReadonlyArray<File>) => {
     if (!files.length) return
     put({ busy: `Reading ${files.length === 1 ? files[0]!.name : `${files.length} files`}`, errors: [] })
+    // A phone that turns its screen off pauses the page, so ask it to stay on while reading.
+    const awake = await navigator.wakeLock?.request("screen").catch(() => undefined)
+    // Each file is shown and saved as soon as it is read, so nothing is lost if the page closes halfway.
     const r = await runtime.runPromiseExit(Effect.gen(function* () {
-      const f = yield* Files, s = yield* Store, got = yield* f.read(files, (busy) => put({ busy }))
-      for (const d of got.docs) { blobs.set(d.doc.id, d.blob); yield* s.keep(d.doc.id, d.blob) }
-      return got
+      const f = yield* Files, s = yield* Store
+      return yield* f.read(files, (busy) => put({ busy }), (d) => Effect.gen(function* () { blobs.set(d.doc.id, d.blob); yield* s.keep(d.doc.id, d.blob); put({ docs: [...state.docs, d.doc] }); yield* Effect.promise(save) }))
     }))
+    void awake?.release()
     if (Exit.isFailure(r)) { put({ busy: "", errors: [failed(r.cause)] }); return }
-    put({ docs: [...state.docs, ...r.value.docs.map((d) => d.doc)], own: [...state.own, ...r.value.guides], errors: r.value.errors.map((e) => `${e.file}: ${e.message}`) })
+    put({ own: [...state.own, ...r.value.guides], errors: r.value.errors.map((e) => `${e.file}: ${e.message}`) })
     await rebuild()
   },
   remove: async (id: string) => { blobs.delete(id); await runtime.runPromise(Effect.gen(function* () { yield* (yield* Store).drop(id) })); put({ docs: state.docs.filter((d) => d.id !== id), ...(state.open?.doc === id ? { open: undefined, view: "search" as const } : {}) }); await rebuild() },

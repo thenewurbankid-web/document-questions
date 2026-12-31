@@ -67,7 +67,7 @@ const cellText = (c: unknown) => c === null || c === undefined ? "" : c instance
 export interface Read { readonly docs: ReadonlyArray<{ readonly doc: Doc; readonly blob: Blob }>; readonly guides: ReadonlyArray<Guide>; readonly errors: ReadonlyArray<ReadError> }
 type Say = (s: string) => void
 export class Files extends Context.Service<Files, {
-  readonly read: (files: ReadonlyArray<File>, say: Say) => Effect.Effect<Read>
+  readonly read: (files: ReadonlyArray<File>, say: Say, done: (d: { readonly doc: Doc; readonly blob: Blob }) => Effect.Effect<void>) => Effect.Effect<Read>
   readonly guides: Effect.Effect<ReadonlyArray<Guide>, ReadError>
   readonly shapes: (img: ImageData) => Effect.Effect<ReadonlyArray<Shape>, EngineError>
   readonly labels: (img: CanvasImageSource, areas: ReadonlyArray<{ readonly x: number; readonly y: number; readonly w: number; readonly h: number }>, say: Say) => Effect.Effect<ReadonlyArray<string>, EngineError>
@@ -86,7 +86,7 @@ export class Files extends Context.Service<Files, {
     const readPdf = Effect.fn("readPdf")(function* (name: string, blob: Blob, say: Say) {
       const buf = yield* Effect.promise(() => blob.arrayBuffer())
       say(`Reading ${name}`)
-      const raw = yield* py<Array<Omit<Page, "layout">>>("read", buf.slice(0)).pipe(Effect.mapError((e) => new ReadError({ file: name, message: /password|encrypt/i.test(e.message) ? "It is protected with a password." : e.message })))
+      const raw = yield* py<Array<Omit<Page, "layout">>>("read", buf.slice(0)).pipe(Effect.mapError((e) => new ReadError({ file: name, message: /password|encrypt/i.test(e.message) ? "It is protected with a password." : /pdfminer|No \/Root/i.test(e.message) ? "It is damaged, or not really a PDF." : e.message })))
       const pages = raw.map((p): Page => ({ ...p, layout: "fixed" })), blank = pages.flatMap((p, i) => p.words.length ? [] : [i])
       if (blank.length) yield* Effect.tryPromise({ try: async () => {
         const pdf = await pdfjs.getDocument({ data: buf }).promise
@@ -97,7 +97,7 @@ export class Files extends Context.Service<Files, {
     const one = Effect.fn("readOne")(function* (name: string, blob: Blob, say: Say) {
       const ext = name.toLowerCase().split(".").pop()!, wrap = <A>(f: () => Promise<A>) => Effect.tryPromise({ try: f, catch: (e) => new ReadError({ file: name, message: text(e) }) })
       const doc = (d: Omit<Doc, "id" | "name">) => ({ doc: { id: uid(), name, ...d } as Doc, blob })
-      if (ext === "pdf") { const r = yield* readPdf(name, blob, say); return doc({ kind: "pdf", ...r }) }
+      if (ext === "pdf" || blob.type === "application/pdf") { const r = yield* readPdf(name, blob, say); return doc({ kind: "pdf", ...r }) }
       if (/^(png|jpe?g|webp|gif|bmp|avif)$/.test(ext) || blob.type.startsWith("image/")) return yield* wrap(async () => {
         say(`Reading the words in ${name} with OCR`)
         const bmp = await createImageBitmap(blob), k = Math.max(1, Math.min(3, 2400 / Math.max(bmp.width, bmp.height))), c = document.createElement("canvas")
@@ -116,16 +116,19 @@ export class Files extends Context.Service<Files, {
       return yield* new ReadError({ file: name, message: "I can't read this kind of file. I read PDF, pictures, Excel (.xlsx), CSV, Word (.docx), text, ACE and zip files." })
     })
     return {
-      read: Effect.fn("Files.read")(function* (files: ReadonlyArray<File>, say: Say) {
+      read: Effect.fn("Files.read")(function* (files: ReadonlyArray<File>, say: Say, done: (d: { readonly doc: Doc; readonly blob: Blob }) => Effect.Effect<void>) {
+        let at = 0
         const docs: Array<{ doc: Doc; blob: Blob }> = [], guides: Array<Guide> = [], errors: Array<ReadError> = [], queue = files.map((f) => [f.name, f as Blob] as [string, Blob])
         while (queue.length) {
           const [name, blob] = queue.shift()!
-          if (/\.zip$/i.test(name)) {
+          // Phones sometimes hand over a file without its ending, so look at how it starts too.
+          if (/\.zip$/i.test(name) || /zip/.test(blob.type) && !/\.(docx|xlsx)$/i.test(name) || !name.includes(".") && (yield* Effect.promise(() => blob.slice(0, 4).text())) === "PK\x03\x04") {
             const got = yield* Effect.tryPromise({ try: async () => Object.entries(unzipSync(new Uint8Array(await blob.arrayBuffer()))).filter(([n]) => !/\/$|__MACOSX|\/\./.test(n)), catch: () => new ReadError({ file: name, message: "The zip file could not be opened." }) }).pipe(Effect.catchTag("ReadError", (e) => { errors.push(e); return Effect.succeed([]) }))
             queue.push(...got.map(([n, b]): [string, Blob] => [n.split("/").pop()!, new Blob([b as Uint8Array<ArrayBuffer>], { type: /\.pdf$/i.test(n) ? "application/pdf" : /\.(png|jpe?g|webp|gif)$/i.test(n) ? "image/" + n.split(".").pop()!.toLowerCase().replace("jpg", "jpeg") : "" })])); continue
           }
           if (/\.guide\.json$/i.test(name)) { yield* Effect.promise(() => blob.text()).pipe(Effect.flatMap((t: string) => Effect.try({ try: () => JSON.parse(t) as unknown, catch: (e) => new Error(text(e)) })), Effect.flatMap(Schema.decodeUnknownEffect(Guide)), Effect.match({ onSuccess: (g) => { guides.push(g) }, onFailure: (e) => { errors.push(new ReadError({ file: name, message: `This reading guide is not valid: ${text(e).split("\n")[0]}` })) } })); continue }
-          yield* one(name, blob, say).pipe(Effect.match({ onSuccess: (d) => { docs.push(d) }, onFailure: (e) => { errors.push(e) } }))
+          const count = ++at + queue.length > 1 ? `File ${at} of ${at + queue.length}. ` : ""
+          yield* one(name, blob, (s) => say(count + s)).pipe(Effect.matchEffect({ onSuccess: (d) => { docs.push(d); return done(d) }, onFailure: (e) => Effect.sync(() => { errors.push(e) }) }))
         }
         return { docs, guides, errors }
       }),
@@ -166,7 +169,8 @@ export class Store extends Context.Service<Store, {
   // Private windows can refuse storage. The tool still works then, it just forgets.
   static readonly layer = Layer.succeed(Store, (() => { const quiet = <A>(f: () => Promise<A>, or: A) => Effect.promise(() => f().catch(() => or)); return {
     load: quiet(() => get<Saved>("project"), undefined), save: (s: Saved) => quiet(() => set("project", s), undefined),
-    blob: (id: string) => quiet(() => get<Blob>("blob:" + id), undefined), keep: (id: string, b: Blob) => quiet(() => set("blob:" + id, b), undefined), drop: (id: string) => quiet(() => del("blob:" + id), undefined)
+    blob: (id: string) => quiet(() => get<Blob>("blob:" + id), undefined), // Asks the browser not to clear these files when the device runs low on space.
+    keep: (id: string, b: Blob) => quiet(async () => { await set("blob:" + id, b); void navigator.storage?.persist?.().catch(() => false) }, undefined), drop: (id: string) => quiet(() => del("blob:" + id), undefined)
   } })())
 }
 export const runtime = ManagedRuntime.make(Layer.mergeAll(Kb.layer, Files.layer, Store.layer))
