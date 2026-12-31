@@ -1,6 +1,7 @@
 import { dictionary, factAce, noun, properName, reserved, valueAce, wordsOf } from "./ace.ts"
 import { coverage, isoDate, mapDoc, type Mapped, measure } from "./mapping.ts"
 import { matchNames } from "./names.ts"
+import { forms } from "./prose.ts"
 import { pageText } from "./text.ts"
 import type { By, Doc, Doubt, Drawing, Fact, Guide, Sentence, Src } from "./types.ts"
 
@@ -79,7 +80,13 @@ export const build = (docs: ReadonlyArray<Doc>, guides: ReadonlyArray<Guide>, ed
   facts = [...facts, ...drawn]
   for (const f of facts) put(factAce(f), f.src, f.by)
   for (const [a, b] of alias) put(`${a} is ${b}.`, [], "layout")
-  for (const d of docs) if (d.kind === "ace") for (const t of d.ace ?? []) put(t, [], "file")
+  for (const d of docs) if (d.kind === "ace") {
+    // Each sentence of an ACE file is a line of its page, so it links back to that line.
+    const lines = new Map<string, Array<number>>(); let cur: Array<number> = []
+    const end = () => { if (cur.length) lines.set(cur.map((i) => d.pages[0]!.words[i]!.t).join(" "), cur) }
+    d.pages[0]?.words.forEach((w, i) => { if (w.br) { end(); cur = [] } cur.push(i) }); end()
+    for (const t of d.ace ?? []) { const words = lines.get(t.split(/\s+/).join(" ")); put(t, words ? [{ doc: d.id, page: 0, words }] : [], "file") }
+  }
   for (const a of edits.added) put(a.text, a.src, "you")
   const used = new Set(guideOf.values())
   for (const g of guides) if (used.has(g.name)) for (const r of g.rules ?? []) put(r, [], "file")
@@ -90,9 +97,13 @@ export const build = (docs: ReadonlyArray<Doc>, guides: ReadonlyArray<Guide>, ed
   const cover = new Map(docs.map((d) => [d.id, coverage(d, src, [...(mapped.get(d.id)?.ignored ?? []), ...edits.ignored])] as const))
   return {
     sentences: all, dictionary: [...new Map([...dictionary([...facts, ...edits.added.flatMap((a) => a.fact ?? [])]), ...[...docs.flatMap((d) => d.ace ?? []), ...edits.added.filter((a) => !a.fact).map((a) => a.text), ...guides.filter((g) => used.has(g.name)).flatMap((g) => g.rules ?? [])].flatMap(wordsOf)].map((w) => [w.join(), w])).values()],
-    doubts: doubts.filter((d) => !settled.has(d.id)), alias, phrases: guides.filter((g) => used.has(g.name)).flatMap((g) => g.phrases ?? []), cover, guideOf, copies, nameProps
+    doubts: doubts.filter((d) => !settled.has(d.id)), alias, phrases: [...guides.filter((g) => used.has(g.name)).flatMap((g) => g.phrases ?? []), ...eventPhrases(edits)], cover, guideOf, copies, nameProps
   }
 }
+/** Accepted sentences like "Asha sold plot 12 to Ravi" become sell-events, so questions can use any form of that verb. */
+const eventPhrases = (edits: Edits): NonNullable<Guide["phrases"]> => [...new Set(edits.added.flatMap((a) => a.fact?.property === "type" && a.fact.value.k === "name" && a.fact.value.v.endsWith("-event") ? [a.fact.value.v] : []))].flatMap((type) => {
+  const say = forms(type.slice(0, -6)); return [{ say: say.map((f) => `${f} by`), type, property: "doer" }, { say: say.map((f) => `${f} to`), type, property: "recipient" }, { say, type, before: "doer" }]
+})
 /** An outline labelled 23 of kind plot is Plot-23, the same name the documents give it. */
 export const markName = (m: { name: string; kind: string }) => properName(m.name, /^\d/.test(m.name.trim()) ? properName(noun(m.kind)) : "")
 const areaUnit: Record<string, string> = { ft: "sqft", feet: "sqft", yd: "sqyd", yards: "sqyd", m: "sqm", metres: "sqm" }

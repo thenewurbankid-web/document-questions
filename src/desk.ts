@@ -4,22 +4,23 @@ import { factAce, plural, readable } from "./core/ace.ts"
 import { type Context, withStanding } from "./core/flows.ts"
 import { build, type Edits, noEdits, type Project } from "./core/project.ts"
 import { all, amount, type Answer, fmt, type Query, type Rule, run, vocab } from "./core/query.ts"
+import { type Prose, readProse, type Suggestion } from "./core/prose.ts"
 import { suggestions } from "./core/suggest.ts"
 import type { Doc, Drawing, Fact, Guide, Sentence, Src } from "./core/types.ts"
 import { Files, Kb, runtime, Store } from "./services.ts"
 
-export type View = "search" | "file" | "facts" | "table" | "doubts"
+export type View = "search" | "file" | "facts" | "table" | "suggested" | "doubts"
 export interface Answered extends Omit<Answer, "proof"> { readonly sources: ReadonlyArray<Sentence> }
 export interface Side { readonly title: string; readonly head: ReadonlyArray<string>; readonly rows: ReadonlyArray<ReadonlyArray<string>>; readonly sources: ReadonlyArray<Sentence> }
 export interface State {
   readonly docs: ReadonlyArray<Doc>; readonly guides: ReadonlyArray<Guide>; readonly own: ReadonlyArray<Guide>; readonly edits: Edits
   readonly memory: Record<string, string>; readonly standing: ReadonlyArray<Rule>
-  readonly project: Project; readonly ctx: Context; readonly rejected: ReadonlyMap<number, string>
+  readonly suggested: ReadonlyArray<Suggestion>; readonly project: Project; readonly ctx: Context; readonly rejected: ReadonlyMap<number, string>
   readonly busy: string; readonly errors: ReadonlyArray<string>
   readonly view: View; readonly open?: { readonly doc: string; readonly page: number; readonly words: ReadonlyArray<number>; readonly shape?: string }
 }
 const none = build([], [], noEdits), emptyV = vocab([])
-let state: State = { docs: [], guides: [], own: [], edits: noEdits, memory: {}, standing: [], project: none, ctx: { v: emptyV, project: none, memory: {}, standing: [], suggest: () => [] }, rejected: new Map(), busy: "Starting", errors: [], view: "search" }
+let state: State = { docs: [], guides: [], own: [], edits: noEdits, memory: {}, standing: [], suggested: [], project: none, ctx: { v: emptyV, project: none, memory: {}, standing: [], suggest: () => [] }, rejected: new Map(), busy: "Starting", errors: [], view: "search" }
 const listeners = new Set<() => void>()
 const put = (p: Partial<State>) => { state = { ...state, ...p }; if (p.memory || p.standing) state = { ...state, ctx: { ...state.ctx, memory: state.memory, standing: state.standing } }; listeners.forEach((l) => l()) }
 export const useDesk = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, () => state)
@@ -29,6 +30,16 @@ const blobs = new Map<string, Blob>()
 const save = () => runtime.runPromise(Effect.gen(function* () { const s = yield* Store; yield* s.save({ docs: state.docs, guides: state.own, edits: state.edits, memory: state.memory, standing: state.standing }) }))
 const failed = (e: Cause.Cause<unknown>) => { const x = Cause.squash(e) as Error; return x?.message ?? String(x) }
 
+const prose = new Map<string, Prose>()
+/** Facts proposed from sentences that nothing else has used. Each file is read once. */
+const propose = (project: Project): Array<Suggestion> => {
+  const settled = new Set(state.edits.settled)
+  return state.docs.filter((d) => !project.copies.has(d.id)).flatMap((d) => {
+    const c = project.cover.get(d.id), taken = (p: number, w: number) => !!c?.used[p]?.has(w) || !!c?.ignored[p]?.has(w)
+    const r = prose.get(d.id) ?? readProse(d, taken); prose.set(d.id, r)
+    return r.suggestions.filter((s) => !settled.has(s.id))
+  })
+}
 let chain: Promise<void> = Promise.resolve()
 /** Turns files and edits into ACE sentences, gives them to the reasoner, and reads back what it now knows. */
 const rebuild = () => chain = chain.then(async () => {
@@ -37,7 +48,7 @@ const rebuild = () => chain = chain.then(async () => {
   const out = await runtime.runPromiseExit(Effect.gen(function* () { return yield* (yield* Kb).load(project.dictionary, project.sentences.map((s) => [s.id, s.text] as const)) }))
   if (Exit.isFailure(out)) { put({ project, busy: "", errors: [...state.errors, `The reasoner failed: ${failed(out.cause)}`] }); return }
   const v = vocab(out.value.triples)
-  put({ project, rejected: out.value.rejected, ctx: { v, project, memory: state.memory, standing: state.standing, suggest: suggestions(v) }, busy: "" })
+  put({ project, suggested: propose(project), rejected: out.value.rejected, ctx: { v, project, memory: state.memory, standing: state.standing, suggest: suggestions(v) }, busy: "" })
   await save()
 })
 
@@ -71,6 +82,11 @@ export const desk = {
   removeText: (text: string) => desk.edit((e) => ({ ...e, added: e.added.filter((a) => a.text !== text), removed: [...e.removed.filter((r) => r !== text), text] })),
   same: (a: string, b: string) => desk.edit((e) => ({ ...e, same: [...e.same, [a, b]], apart: e.apart.filter((x) => x !== [a, b].sort().join("|")) })),
   apart: (x: string, others: ReadonlyArray<string>) => desk.edit((e) => ({ ...e, same: e.same.filter(([a, b]) => a !== x && b !== x), apart: [...e.apart, ...others.filter((o) => o !== x).map((o) => [x, o].sort().join("|"))] })),
+  accept: (list: ReadonlyArray<{ readonly id: string; readonly facts: ReadonlyArray<Fact> }>) => desk.edit((e) => {
+    const fresh = new Map(list.flatMap((s) => s.facts).map((f) => [factAce(f), f]))
+    return { ...e, added: [...e.added.filter((a) => !fresh.has(a.text)), ...[...fresh].map(([text, fact]) => ({ text, src: fact.src, fact }))], removed: e.removed.filter((r) => !fresh.has(r)), settled: [...e.settled, ...list.map((s) => s.id)] }
+  }),
+  reject: (ids: ReadonlyArray<string>) => desk.edit((e) => ({ ...e, settled: [...e.settled, ...ids] })),
   settle: (id: string) => desk.edit((e) => ({ ...e, settled: [...e.settled, id] })),
   draw: (doc: string, d: Drawing) => desk.edit((e) => ({ ...e, drawings: { ...e.drawings, [doc]: d } })),
   remember: (k: string, v: string) => { put({ memory: { ...state.memory, [k]: v } }); void save() },

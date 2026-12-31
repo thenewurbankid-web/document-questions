@@ -4,6 +4,8 @@ import { Effect } from "effect"
 import { engine } from "./engine.mjs"
 import { hear, next, type Context } from "../src/core/flows.ts"
 import { build, noEdits } from "../src/core/project.ts"
+import { factAce } from "../src/core/ace.ts"
+import { readProse } from "../src/core/prose.ts"
 import { run, vocab } from "../src/core/query.ts"
 import { suggestions } from "../src/core/suggest.ts"
 import type { Doc, Word } from "../src/core/types.ts"
@@ -30,4 +32,8 @@ const ask = async (q: string) => {
 const checks: Array<[string, string]> = [["how many orders did asha traders make", "3 orders"], ["total price of orders", "₹14,040"], ["how many ordrs are not delivered", "2 orders"], ["orders with no order date", "1 order"], ["largest quantity", "100"], ["calculate area for roads", "750 sq ft"], ["how many roads are open", "1 road"], ["order 1002", "record"], ["compare asha traders and ravi stores", "compare"], ["gaps", "asks: Which gap or doubt?"], ["weather in paris", "none"], ["help", "menu"]]
 for (const [q, want] of checks) assert.equal(await ask(q), want, q)
 const cover = project.cover.get("o")!; assert.equal(cover.open, 0, "every cell is used")
+const say = (t: string): Doc => ({ id: "p", name: "note.txt", kind: "text", how: "", pages: [{ w: 0, h: 0, layout: "flow", tables: [], words: t.split(" ").map((t, i) => ({ x: 0, y: 0, w: 0, h: 0, t, ...(i ? {} : { br: true }) })) }] })
+const prose = (t: string) => readProse(say(t), () => false).suggestions.flatMap((s) => s.facts.map(factAce)).join(" ")
+assert.equal(prose("Asha Rao sold plot 12 to Ravi Kumar for Rs 5,00,000 on 3 March 2024."), 'Sell-Note-1 is a sell-event. Asha-Rao is a doer of Sell-Note-1. Plot-12 is an object of Sell-Note-1. Ravi-Kumar is a recipient of Sell-Note-1. The amount of Sell-Note-1 is 500000 INR. The date of Sell-Note-1 is "2024-03-03".')
+for (const t of ["If the tenant leaves early, the deposit is lost.", "The tenant must pay a deposit of Rs 500.", "No dividend was declared.", "She signed the agreement.", "Did Asha sell the house?"]) assert.equal(prose(t), "", t)
 console.log(`${checks.length} questions and ${project.sentences.length} sentences are right`)

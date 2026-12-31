@@ -34,6 +34,8 @@ export const Picture = ({ doc }: { doc: Doc }) => {
   useEffect(() => { const a = anno.current; if (!a) return; a.cancelSelected(); if (tool === "rectangle" || tool === "polygon") { a.setDrawingTool(tool); a.setDrawingEnabled(true) } else a.setDrawingEnabled(false) }, [tool])
   // Colours follow the state of each outline.
   useEffect(() => { const a = anno.current; if (!a) return; const has = new Set(a.getAnnotations().map((x) => x.id)), want = new Set(drawing.marks.map((m) => m.id)); if (has.size !== want.size || [...want].some((x) => !has.has(x))) a.setAnnotations(drawing.marks.map(toAnno) as any); a.setStyle(look) }, [drawing])
+  // A link to another outline of the same picture selects it.
+  useEffect(() => { if (open?.doc === doc.id && open.shape) { setPick(open.shape); if (anno.current?.getAnnotationById(open.shape)) anno.current.setSelected(open.shape) } }, [open])
   const detect = async () => {
     const el = img.current!, c = document.createElement("canvas"); c.width = el.naturalWidth; c.height = el.naturalHeight; const g = c.getContext("2d")!; g.drawImage(el, 0, 0)
     setMsg("Looking for outlines")

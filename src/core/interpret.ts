@@ -104,11 +104,14 @@ export const interpret = (text: string, v: Vocab, phrases: NonNullable<Guide["ph
     let r = role && roles.includes(role.property) && role.at <= i ? role.property : before && i < before.at ? (roles.includes(before.property) ? before.property : undefined) : undefined
     const wanted = role && role.at <= i ? role.property : before && i < before.at ? before.property : undefined
     if (!r && wanted) return { kind: "unknown", why: `${readable(who)} appears in the files as ${roles.map(readable).join(" and ")}, but never as ${readable(wanted)}.` }
-    if (!r) { const rk = `role:${who}`; const cand = roles.filter((x) => !type || v.types.get(type)?.props.has(x)); r = memory[rk] ?? nouns.find((x) => cand.includes(x.name))?.name ?? (cand.length <= 1 ? cand[0] ?? roles[0] : undefined)
+    if (!r) { const rk = `role:${who}`; const cand = roles.filter((x) => !type || v.types.get(type)?.props.get(x)?.values.has(who)); r = memory[rk] ?? nouns.find((x) => cand.includes(x.name))?.name ?? (cand.length <= 1 ? cand[0] ?? roles[0] : undefined)
       if (!r) return { kind: "clarify", ask: `${readable(who)} appears in more than one role. Which do you mean?`, choices: cand.map((x) => ({ label: `As ${readable(x)}`, key: rk, value: x })) } }
     rules.push({ field: r!, operator: neg ? "!=" : "=", value: who }); use(i, n)
     const di = nouns.findIndex((x) => x.name === r); if (di >= 0) nouns.splice(di, 1)
   }
+
+  // "What did Asha sell?" asks for the object, not for the event.
+  if (type && /^\s*(what|whom)\b/.test(low) && !/^\s*what (is|are|was)\b/.test(low) && !nouns.length && !rules.some((r) => r.field === "object") && v.types.get(type)?.props.has("object")) nouns.push({ name: "object", at: 0 })
 
   // Nouns the data uses: record types, then properties.
   const names = [...new Set([...v.types.keys(), ...props.keys()])].sort((a, b) => b.length - a.length)
@@ -150,7 +153,7 @@ export const interpret = (text: string, v: Vocab, phrases: NonNullable<Guide["ph
   const years = /\b(in|during|after|since|before|from)\s+((?:19|20)\d\d)\b/.exec(low)
   const holds = (t: string, p: string) => p === "quality" ? (v.types.get(t)?.qualities.size ?? 0) > 0 : v.types.get(t)?.props.has(p)
   const need = [...rules.map((r) => r.field), ...lack.map((l) => l.name)]
-  if (!find && !years && rules.length && want === "list") return { kind: "filter", rules }
+  if (!find && !years && rules.length && want === "list" && (/\b(exclud\w*|except|only|without|ignor\w*|leave|skip|omit)\b/.test(low) || !toks.some((x) => !x.used && !stop.has(x.t)))) return { kind: "filter", rules }
   if (!find && of) find = [...v.types.values()].filter((t) => t.props.has(of!)).sort((a, b) => b.things.size - a.things.size)[0]?.name
   if (!find && memory["find"] && (v.types.has(memory["find"]) || props.has(memory["find"]))) find = memory["find"]
   const strange = toks.filter((x) => !x.used && !stop.has(x.t)).map((x) => x.typed)

@@ -13,6 +13,7 @@ A GitHub Pages site is normally public. Keep your documents, and any facts expor
 
 1. Files are read: PDF (pdfplumber under Pyodide), scans and pictures (Tesseract), Excel, CSV, Word, text, zip.
 2. Tables and "Label: value" lines become sentences in Attempto Controlled English (ACE). Header names become the properties. A *reading guide* (`public/guides/*.json`, or any `*.guide.json` you add) can describe a family of documents in more detail.
+   Plain sentences ("Asha Rao sold plot 12 to Ravi Kumar on 3 March 2024.") become suggested facts, using compromise. They count only after you accept them.
 3. Attempto's own parser (APE) reads the sentences inside SWI-Prolog, compiled to WebAssembly. Prolog finds the matching records and the sentences behind each one. Counting and adding up is done on those records in plain code.
 4. The chat follows a fixed menu: count, total, list, look up, compare, gaps, add or fix a fact.
 
@@ -20,7 +21,7 @@ You can also add an `.ace.txt` file with one ACE sentence or rule on each line.
 
 ## What it does not do yet
 
-- Running prose is not turned into facts. It is highlighted as not used, and you can select words and add the fact by hand.
+- Long or complicated sentences are not turned into facts. Neither are conditions, negations, duties and sentences about "it" or "she". They stay highlighted, and you can select words and add the fact by hand.
 - Tables in scanned pages are read as words, not as tables.
 - Handwriting is mostly not read. Areas measured on a picture are estimates.
 

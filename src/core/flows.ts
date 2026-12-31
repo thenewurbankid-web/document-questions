@@ -1,4 +1,4 @@
-import { plural, readable } from "./ace.ts"
+import { plural, properName, readable } from "./ace.ts"
 import { type Option, matcher } from "./fuzzy.ts"
 import { core, interpret } from "./interpret.ts"
 import { distance } from "./names.ts"
@@ -154,9 +154,9 @@ export const hear = (text: string, ctx: Context): Heard => {
   const pick = menu.find((m) => m.label.toLowerCase() === low || m.id === low); if (pick) return { kind: "flow", flow: pick.id, slots: {} }
   if (/^(gaps?|doubts?|questions?|(show|list|find|any)( me)?( the| all)? (gaps|doubts|questions)|what('s| is) (missing|unclear|uncertain))/.test(low)) return { kind: "flow", flow: "gaps", slots: {} }
   if (!v.types.size) return { kind: "none", why: "There are no facts yet. Add a file first.", close: [] }
-  const all_ = things(v), thingOf = (s: string) => { const m = matcher(all_)(s.replace(/\b(the|record|details?|number|no)\b/gi, " ").trim(), 4); return m.exact ?? (m.close.length === 1 ? m.close[0] : undefined) }
+  const all_ = things(v), thingOf = (s: string) => { const m = matcher(all_)(s.replace(/\b(the|record|details?|number|no)\b/gi, " ").trim(), 4); return m.exact ?? (m.close.length === 1 && !m.weak ? m.close[0] : undefined) }, fresh = (s: string) => { const m = matcher(all_)(s, 4); return m.weak || !m.close.length ? { thing: properName(s) } : {} }
   const ed = /^(?:please )?(?:(add|set|change|fix|correct|update|edit)\s+)?(?:the )?(.+?) of (.+?) (?:is|to|as|=|should be) (.+)$/i.exec(text.trim().replace(/[.!]+$/, ""))
-  if (ed && !/^(what|which|who|how|where|when)\b/.test(low)) { const th = thingOf(ed[3]!); return { kind: "flow", flow: "edit", slots: { property: ed[2]!.toLowerCase().replace(/ /g, "-"), value: ed[4]!, ...(th ? { thing: th.value } : {}) } } }
+  if (ed && !/^(what|which|who|how|where|when)\b/.test(low)) { const th = thingOf(ed[3]!); return { kind: "flow", flow: "edit", slots: { property: ed[2]!.toLowerCase().replace(/ /g, "-"), value: ed[4]!, ...(th ? { thing: th.value } : fresh(ed[3]!)) } } }
   if (/^(add|edit|fix|correct|change|update)\b/.test(low)) { const th = thingOf(low.replace(/^(add|edit|fix|correct|change|update)\s*(a |the )?(fact)?( about| for| to| of)?/, "")); return { kind: "flow", flow: "edit", slots: th ? { thing: th.value } : {} } }
   const cmp = /^compare\b\s*(.*)$/.exec(low) ?? (/\b(vs|versus)\b/.test(low) ? [low, low] : null)
   if (cmp) {
@@ -173,7 +173,7 @@ export const hear = (text: string, ctx: Context): Heard => {
   }
   const look = /^(?:look ?up|show|open|about|what is|who is|tell me about|find)?\s*(.+)$/.exec(low)![1]!, m = matcher(all_)(look)
   if (m.exact) return { kind: "flow", flow: "lookup", slots: { thing: m.exact.value } }
-  if (m.close.length === 1 && /^look ?up\b/.test(low)) return { kind: "flow", flow: "lookup", slots: { thing: m.close[0]!.value } }
+  if (m.close.length === 1 && !m.weak && /^look ?up\b/.test(low)) return { kind: "flow", flow: "lookup", slots: { thing: m.close[0]!.value } }
   if (/^(look ?up|open|tell me about|who is)\b/.test(low)) return m.close.length ? { kind: "clarify", ask: "Which one do you mean?", key: "lookup", options: m.close } : { kind: "none", why: `I found nothing called "${look}".`, close: ctx.suggest(look, 3) }
   const r = interpret(text, v, ctx.project.phrases, ctx.project.alias, ctx.memory)
   if (r.kind === "filter") return { kind: "keep", rules: r.rules }

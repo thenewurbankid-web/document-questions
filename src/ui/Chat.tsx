@@ -65,7 +65,7 @@ export const Chat = () => {
     setText("")
     if (/^(cancel|stop|menu|help|start over)$/i.test(t)) { post({ from: "you", lines: [t] }); setWaiting(undefined); tool(["These are the things I can do."], { menu: true }); return }
     if (waiting) {
-      const m = matcher(waiting.ask.options)(t), hit = m.exact ?? (m.close.length === 1 ? m.close[0] : undefined)
+      const m = matcher(waiting.ask.options)(t), hit = m.exact ?? (m.close.length === 1 && !m.weak ? m.close[0] : undefined)
       if (hit) { await choose({ ...hit, label: t === hit.label ? t : `${t} (${hit.label})` }); return }
       if (waiting.ask.free && "flow" in waiting) { post({ from: "you", lines: [t] }); await go(waiting.flow, fill(waiting.slots, waiting.ask.slot, waiting.ask.slot === "property" ? t.toLowerCase().replace(/\s+/g, "-") : t)); return }
       post({ from: "you", lines: [t] })
