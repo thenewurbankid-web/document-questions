@@ -8,8 +8,8 @@ export interface Page { readonly w: number; readonly h: number; readonly layout:
 export interface Doc { readonly id: string; readonly name: string; readonly kind: "pdf" | "image" | "text" | "sheet" | "ace"; readonly pages: ReadonlyArray<Page>; readonly ace?: ReadonlyArray<string>; readonly how: string }
 
 export interface Src { readonly doc: string; readonly page: number; readonly words: ReadonlyArray<number>; readonly shape?: string }
-/** An outline on a picture, in picture pixels. Named outlines become facts. */
-export interface Mark { readonly id: string; readonly points: ReadonlyArray<readonly [number, number]>; readonly name: string; readonly kind: string; readonly facts: ReadonlyArray<readonly [string, string]>; readonly found?: boolean; /** A size written on the picture, such as 1200 sq ft. */ readonly area?: { readonly n: number; readonly unit: string }; /** What the picture model read here when it was not sure. */ readonly guess?: string }
+/** A tagged region of a file: an outline in picture pixels or page units, or words of a page. Named regions become facts. */
+export interface Mark { readonly id: string; readonly points: ReadonlyArray<readonly [number, number]>; readonly name: string; readonly kind: string; readonly facts: ReadonlyArray<readonly [string, string]>; readonly found?: boolean; readonly page?: number; readonly words?: ReadonlyArray<number>; /** A size written on the picture, such as 1200 sq ft. */ readonly area?: { readonly n: number; readonly unit: string }; /** What the picture model read here when it was not sure. */ readonly guess?: string }
 export interface Drawing { readonly marks: ReadonlyArray<Mark>; readonly scale?: { readonly px: number; readonly length: number; readonly unit: string } }
 export type Val =
   | { readonly k: "name"; readonly v: string }

@@ -50,9 +50,9 @@ export const build = (docs: ReadonlyArray<Doc>, guides: ReadonlyArray<Guide>, ed
   const drawn: Array<Fact> = []
   for (const d of docs) for (const m of edits.drawings[d.id]?.marks ?? []) {
     if (!m.name || !m.kind) continue
-    const src = [{ doc: d.id, page: 0, words: [], shape: m.id }], thing = markName(m), s = edits.drawings[d.id]!.scale
+    const src = [{ doc: d.id, page: m.page ?? 0, words: m.words ?? [], shape: m.id }], thing = markName(m), s = edits.drawings[d.id]!.scale
     drawn.push({ thing, property: "type", value: { k: "name", v: noun(m.kind) }, src, by: "you" })
-    if (s || m.area) { const unit = m.area?.unit ?? s!.unit; drawn.push({ thing, property: "estimated-area", value: { k: "num", n: Math.round(m.area?.n ?? polygonArea(m.points) * (s!.length / s!.px) ** 2), u: areaUnit[unit] ?? "sq" + noun(unit) }, src, by: "you" }) }
+    if ((s || m.area) && m.points.length) { const unit = m.area?.unit ?? s!.unit; drawn.push({ thing, property: "estimated-area", value: { k: "num", n: Math.round(m.area?.n ?? polygonArea(m.points) * (s!.length / s!.px) ** 2), u: areaUnit[unit] ?? "sq" + noun(unit) }, src, by: "you" }) }
     for (const [p, v] of m.facts) if (p && v) drawn.push({ ...factFrom(m.name, p, v, src), thing })
   }
 

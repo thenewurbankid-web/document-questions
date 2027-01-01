@@ -15,8 +15,10 @@ export const findShapes = (cv: any, img: { data: Uint8ClampedArray | Uint8Array;
     const out: Array<Shape> = [], total = paper.rows * paper.cols
     for (let i = 0; i < contours.size(); i++) {
       if (tree.intPtr(0, i)[3] !== -1) continue
-      const c = contours.get(i), area = cv.contourArea(c), hull = new cv.Mat(); cv.convexHull(c, hull)
-      if (area > total * 0.0004 && area < total * 0.2 && area / cv.contourArea(hull) > 0.72) {
+      const c = contours.get(i), area = cv.contourArea(c), hull = new cv.Mat(), b = cv.boundingRect(c); cv.convexHull(c, hull)
+      // An uneven patch that runs off the edge of the picture is usually what lies around the paper.
+      const edge = b.x < 3 * k || b.y < 3 * k || b.x + b.width > paper.cols - 3 * k || b.y + b.height > paper.rows - 3 * k
+      if (!(edge && area / (b.width * b.height) < 0.85) && area > total * 0.0004 && area < total * 0.2 && area / cv.contourArea(hull) > 0.72) {
         const poly = new cv.Mat(); cv.approxPolyDP(hull, poly, 0.03 * cv.arcLength(hull, true), true)
         const pts: Array<[number, number]> = []; for (let j = 0; j < poly.rows; j++) pts.push([poly.data32S[j * 2] / k, poly.data32S[j * 2 + 1] / k])
         if (pts.length >= 3 && pts.length <= 8) out.push({ points: pts, area: area / k / k })

@@ -4,7 +4,9 @@ import "tabulator-tables/dist/css/tabulator_simple.min.css"
 import { plural, readable } from "../core/ace.ts"
 import { amount, fmt } from "../core/query.ts"
 import { mainTypes } from "../core/suggest.ts"
+import type { Doc } from "../core/types.ts"
 import { desk, useDesk } from "../desk.ts"
+import { pdfjs } from "../services.ts"
 
 export const download = (name: string, text: string, type = "text/plain") => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
 
@@ -13,14 +15,31 @@ export const AddFiles = () => {
   return <><input ref={pick} type="file" multiple hidden onChange={(e) => { void desk.add([...(e.target.files ?? [])]); e.target.value = "" }} />
     <button className="primary big" disabled={!!busy} onClick={() => pick.current?.click()}>Add files or a zip</button></>
 }
+/** A small look at the start of a file. */
+const Preview = ({ doc }: { doc: Doc }) => {
+  const box = useRef<HTMLSpanElement>(null), [url, setUrl] = useState<string>(), page = doc.pages[0]
+  useEffect(() => {
+    if (doc.kind !== "pdf" && doc.kind !== "image") return
+    let live = true, u = ""
+    const seen = new IntersectionObserver((e) => { if (!e.some((x) => x.isIntersecting)) return; seen.disconnect(); void (async () => {
+      const b = await desk.blob(doc.id); if (!b || !live) return
+      if (doc.kind === "image") { u = URL.createObjectURL(b); setUrl(u); return }
+      const pdf = await pdfjs.getDocument({ data: await b.arrayBuffer() }).promise, p = await pdf.getPage(1), vp = p.getViewport({ scale: 480 / p.getViewport({ scale: 1 }).width }), c = document.createElement("canvas")
+      c.width = vp.width; c.height = vp.height; await p.render({ canvas: c, viewport: vp }).promise; if (live) setUrl(c.toDataURL("image/jpeg", 0.8))
+    })().catch(() => {}) })
+    seen.observe(box.current!); return () => { live = false; seen.disconnect(); URL.revokeObjectURL(u) }
+  }, [doc.id])
+  return <span className="preview" ref={box} aria-hidden="true">{url ? <img src={url} alt="" /> : page?.layout === "grid" ? <table><tbody>{page.tables[0]?.slice(0, 7).map((r, i) => <tr key={i}>{r.slice(0, 5).map((c, j) => <td key={j}>{(c ?? []).flat().map((w) => page.words[w]!.t).join(" ").slice(0, 24)}</td>)}</tr>)}</tbody></table>
+    : doc.kind === "ace" ? <span>{doc.ace?.slice(0, 9).join("\n")}</span> : <span>{page?.words.slice(0, 90).map((w, i) => (w.br && i ? "\n" : i ? " " : "") + w.t).join("")}</span>}</span>
+}
 export const FilesPane = () => {
   const { docs, project, edits, suggested } = useDesk(), pct = (n: number) => `${n > 0 && n < 0.01 ? "<1" : Math.round(n * 100)}%`
   return <div className="files"><AddFiles />
     <ul>{docs.map((d) => { const c = project.cover.get(d.id), copy = project.copies.get(d.id), hints = suggested.filter((s) => s.doc === d.id).length, named = edits.drawings[d.id]?.marks.filter((m) => m.name && m.kind).length ?? 0
-      const line = copy ? `Same as ${docs.find((x) => x.id === copy)?.name}. Counted once.` : d.kind === "ace" ? `${d.ace?.length} ACE sentences` : d.kind === "image" ? (named ? `${named} area${named === 1 ? "" : "s"} named` : "Picture. Open it to name areas.") : c && !c.facts && c.open < 0.01 ? "No facts found, only headings and labels" : c ? `${pct(c.facts)} became facts, ${pct(c.open)} not used` : ""
-      return <li key={d.id}><button className="doc" onClick={() => desk.openDoc(d.id)}><b>{d.name}</b>
+      const line = copy ? `Same as ${docs.find((x) => x.id === copy)?.name}. Counted once.` : d.kind === "ace" ? `${d.ace?.length} ACE sentences` : d.kind === "image" ? (named ? `${named} region${named === 1 ? "" : "s"} tagged` : "Picture. Open it to read it or tag parts of it.") : c && !c.facts && c.open < 0.01 ? "No facts found, only headings and labels" : c ? `${pct(c.facts)} became facts, ${pct(c.open)} not used` : ""
+      return <li key={d.id}><button className="doc" onClick={() => desk.openDoc(d.id)}><Preview doc={d} /><span className="about"><b>{d.name}</b>
         {!copy && c && d.kind !== "ace" && d.kind !== "image" && <span className="meter"><i className="used" style={{ width: `${c.facts * 100}%` }} /><i className="skip" style={{ width: `${c.skipped * 100}%` }} /></span>}
-        <span className="dim">{line}{hints > 0 && `, ${hints} to check`}</span>
+        <span className="dim">{line}{hints > 0 && `, ${hints} to check`}</span></span>
       </button><button className="x" aria-label={`Remove ${d.name}`} onClick={() => { if (window.confirm(`Remove ${d.name} and its facts?`)) void desk.remove(d.id) }}>✕</button></li> })}</ul>
     {docs.length > 0 && <button className="link" onClick={() => { if (window.confirm("Remove all files, facts and edits from this browser?")) void desk.clear() }}>Clear everything</button>}
   </div>
@@ -30,7 +49,7 @@ export const Facts = () => {
   const list = useMemo(() => { const f = find.toLowerCase().replace(/ /g, "-"), g = find.toLowerCase(); return [...project.sentences].filter((s) => !g || s.text.toLowerCase().includes(f) || s.text.toLowerCase().includes(g)).sort((a, b) => Number(rejected.has(b.id)) - Number(rejected.has(a.id)) || Number(b.by === "you") - Number(a.by === "you")) }, [project, find, rejected])
   const save = () => { const t = text.trim(); if (!t) return; void desk.addText(/[.?]$/.test(t) ? t : t + ".", project.sentences.find((s) => s.text === editing)?.src ?? [], editing ? [editing] : []); setText(""); setEditing(undefined) }
   return <div className="facts"><p>{project.sentences.length.toLocaleString("en-IN")} sentences in Attempto Controlled English{rejected.size ? `, ${rejected.size} not understood` : ""}. <button className="link" onClick={() => download("knowledge-base.ace.txt", project.sentences.map((s) => s.text).join("\n"))}>Download</button></p>
-    <form className="bar" onSubmit={(e) => { e.preventDefault(); save() }}><input value={text} onChange={(e) => setText(e.target.value)} placeholder='Write a fact or rule, such as "If a plot X is not sold then X is available."' aria-label="New ACE sentence" /><button>{editing ? "Replace" : "Add"}</button>{editing && <button type="button" onClick={() => { setEditing(undefined); setText("") }}>Cancel</button>}</form>
+    <form className="bar" onSubmit={(e) => { e.preventDefault(); save() }}><input value={text} onChange={(e) => setText(e.target.value)} placeholder='Write a fact or rule, such as "If an order X is not delivered then X is open."' aria-label="New ACE sentence" /><button>{editing ? "Replace" : "Add"}</button>{editing && <button type="button" onClick={() => { setEditing(undefined); setText("") }}>Cancel</button>}</form>
     <input className="find" value={find} onChange={(e) => { setFind(e.target.value); setN(200) }} placeholder="Find in the sentences" aria-label="Find in the sentences" />
     <ul className="ace">{list.slice(0, n).map((s) => <li key={s.text} className={rejected.has(s.id) ? "bad" : ""}><code>{s.text}</code>{rejected.has(s.id) && <em>{rejected.get(s.id)}</em>}<span className="acts">{s.by === "you" && <span className="tag">added by you{s.src[0] ? "" : ", no source"}</span>}{s.src[0] && <button className="link" onClick={() => desk.openSrc(s.src[0]!)}>Source</button>}<button className="link" onClick={() => { setText(s.text); setEditing(s.text); window.scrollTo(0, 0) }}>Edit</button><button className="link" onClick={() => void desk.removeText(s.text)}>Remove</button></span></li>)}</ul>
     {list.length > n && <button onClick={() => setN(n + 500)}>Show more ({list.length - n} left)</button>}

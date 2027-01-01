@@ -1,4 +1,4 @@
-import type { Cell, Page } from "./types.ts"
+import type { Cell, Page, Word } from "./types.ts"
 
 /** Text of some words, with a map from every character back to the word it came from. */
 export interface Text { readonly s: string; readonly at: ReadonlyArray<number> }
@@ -41,4 +41,12 @@ export const wordJoiner = (texts: Iterable<string>) => {
     const l = /([A-Za-z]+)$/.exec(a)?.[1]?.toUpperCase(), r = /^([A-Za-z]+)/.exec(b)?.[1]?.toUpperCase()
     return l && r && !seen.has(l + r) && seen.has(l) && seen.has(r) ? " " : ""
   }
+}
+
+/** Plain text and plain rows as pages. */
+export const flow = (s: string): Page => ({ w: 0, h: 0, layout: "flow", tables: [], words: s.split(/\r?\n/).filter((l) => l.trim()).flatMap((l) => l.trim().split(/\s+/).map((t, i): Word => ({ x: 0, y: 0, w: 0, h: 0, t, ...(i ? {} : { br: true }) }))) })
+export const grid = (rows: ReadonlyArray<ReadonlyArray<string>>): Page => {
+  const words: Array<Word> = []
+  const table = rows.filter((r) => r.some((c) => c.trim())).map((r) => r.map((c): Cell => c.trim() ? c.trim().split(/\n/).map((l) => l.trim().split(/\s+/).map((t) => words.push({ x: 0, y: 0, w: 0, h: 0, t }) - 1)) : []))
+  return { w: 0, h: 0, layout: "grid", words, tables: [table] }
 }

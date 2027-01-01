@@ -32,10 +32,10 @@ const LongOnes = () => {
       <p className="dim">The model is downloaded once and runs in this browser. Your files are not sent anywhere. Use Wi-Fi. {wordsReady.get() && <button className="link" onClick={() => void removeModels().then(() => setMsg("The downloaded AI models are removed from this browser."))}>Remove downloaded models</button>}</p></>}</section>
 }
 export const Suggested = () => {
-  const { suggested, docs, edits, busy } = useDesk(), handled = edits.settled.filter((x) => x.startsWith("prose:")), [n, setN] = useState(40)
-  return <div><p className="dim">Facts read from ordinary sentences. They are not used in any answer until you accept them.</p>
+  const { suggested, docs, edits, busy } = useDesk(), handled = edits.settled.filter((x) => /^(prose|read):/.test(x)), [n, setN] = useState(40)
+  return <div><p className="dim">Facts read from sentences and pictures. They are not used in any answer until you accept them.</p>
     <LongOnes />
     {!suggested.length && <p className="empty">Nothing to check.</p>}
     {docs.map((d) => { const mine = suggested.filter((s) => s.doc === d.id); return mine.length > 0 && <section key={d.id}><div className="row"><h3>{d.name}</h3><button disabled={!!busy} onClick={() => void desk.accept(mine)}>Accept all {mine.length}</button></div>{mine.slice(0, n).map((s) => <SuggestionCard key={s.id} s={s} />)}{mine.length > n && <button onClick={() => setN(n + 100)}>Show more ({mine.length - n} left)</button>}</section> })}
-    {handled.length > 0 && <button className="link" onClick={() => void desk.edit((e) => ({ ...e, settled: e.settled.filter((x) => !x.startsWith("prose:")) }))}>Show the {handled.length} accepted or rejected ones again</button>}</div>
+    {handled.length > 0 && <button className="link" onClick={() => void desk.edit((e) => ({ ...e, settled: e.settled.filter((x) => !/^(prose|read):/.test(x)) }))}>Show the {handled.length} accepted or rejected ones again</button>}</div>
 }

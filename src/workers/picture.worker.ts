@@ -26,7 +26,7 @@ self.onmessage = async (e: MessageEvent) => {
     if (op === "load") return self.postMessage({ id, ok: true })
     const img = new RawImage(new Uint8ClampedArray(arg.data), arg.width, arg.height, 4).rgb()
     const ask = proc.apply_chat_template([{ role: "user", content: [{ type: "image" }, { type: "text", text: arg.ask }] }], { add_generation_prompt: true, enable_thinking: false })
-    const inp = await proc(ask, img), out = await model.generate({ ...inp, max_new_tokens: 16, do_sample: false })
+    const inp = await proc(ask, img), out = await model.generate({ ...inp, max_new_tokens: arg.max, do_sample: false, ...(arg.max > 50 ? { repetition_penalty: 1.05 } : {}) })
     self.postMessage({ id, ok: proc.batch_decode(out.slice(null, [inp.input_ids.dims.at(-1), null]), { skip_special_tokens: true })[0].trim() })
   } catch (err) { self.postMessage({ id, error: String((err as Error)?.message ?? err) }) }
 }

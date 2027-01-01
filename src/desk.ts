@@ -39,6 +39,7 @@ const propose = (project: Project): Pick<State, "suggested" | "skipped"> => {
     const c = project.cover.get(d.id), taken = (p: number, w: number) => !!c?.used[p]?.has(w) || !!c?.ignored[p]?.has(w)
     const r = prose.get(d.id) ?? readProse(d, taken); prose.set(d.id, r)
     suggested.push(...[...r.suggestions, ...r.skipped.flatMap((s) => tried.get(s.id)?.facts.length ? [tried.get(s.id)!] : [])].filter((s) => !settled.has(s.id)))
+    suggested.push(...state.edits.proposed.filter((s) => s.doc === d.id && s.id.startsWith("read:") && !settled.has(s.id)))
     skipped.push(...r.skipped.filter((s) => !tried.has(s.id)))
   }
   return { suggested, skipped }
@@ -111,6 +112,7 @@ export const desk = {
     } finally { if (done.length) await keep() }
     return { read: done.length, found: done.filter((s) => s.facts.length).length }
   },
+  propose: (list: ReadonlyArray<Suggestion>) => desk.edit((e) => ({ ...e, proposed: [...e.proposed, ...list] })),
   settle: (id: string) => desk.edit((e) => ({ ...e, settled: [...e.settled, id] })),
   draw: (doc: string, d: Drawing) => desk.edit((e) => ({ ...e, drawings: { ...e.drawings, [doc]: d } })),
   remember: (k: string, v: string) => { put({ memory: { ...state.memory, [k]: v } }); void save() },

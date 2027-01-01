@@ -10,8 +10,9 @@ import { createWorker, type Worker as Ocr } from "tesseract.js"
 import { type Edits } from "./core/project.ts"
 import type { AskResult, Rule } from "./core/query.ts"
 import type { Turn } from "./core/rewrite.ts"
+import { flow, grid } from "./core/text.ts"
 import type { Shape } from "./core/shapes.ts"
-import { type Cell, type Doc, Guide, type Page, type Triple, type Word } from "./core/types.ts"
+import { type Doc, Guide, type Page, type Triple, type Word } from "./core/types.ts"
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker
 export class ReadError extends Schema.TaggedError<ReadError>()("ReadError", { file: Schema.String, message: Schema.String }) {}
@@ -57,12 +58,6 @@ export class Kb extends Context.Service<Kb, {
 
 const decode = Schema.decodeUnknownSync(Guide)
 const uid = () => crypto.randomUUID().slice(0, 8)
-const flow = (s: string): Page => ({ w: 0, h: 0, layout: "flow", tables: [], words: s.split(/\r?\n/).filter((l) => l.trim()).flatMap((l) => l.trim().split(/\s+/).map((t, i): Word => ({ x: 0, y: 0, w: 0, h: 0, t, ...(i ? {} : { br: true }) }))) })
-const grid = (rows: ReadonlyArray<ReadonlyArray<string>>): Page => {
-  const words: Array<Word> = []
-  const table = rows.filter((r) => r.some((c) => c.trim())).map((r) => r.map((c): Cell => c.trim() ? c.trim().split(/\n/).map((l) => l.trim().split(/\s+/).map((t) => words.push({ x: 0, y: 0, w: 0, h: 0, t }) - 1)) : []))
-  return { w: 0, h: 0, layout: "grid", words, tables: [table] }
-}
 const cellText = (c: unknown) => c === null || c === undefined ? "" : c instanceof Date ? c.toISOString().slice(0, 10) : String(c)
 
 export interface Read { readonly docs: ReadonlyArray<{ readonly doc: Doc; readonly blob: Blob }>; readonly guides: ReadonlyArray<Guide>; readonly errors: ReadonlyArray<ReadError> }
@@ -187,11 +182,11 @@ export const wordsReady = { get: () => { try { return localStorage.getItem("word
 export const removeModels = async () => { try { localStorage.removeItem("word-model") } catch { /* private window */ } for (const k of await caches.keys()) if (/^(transformers|webllm)/.test(k)) await caches.delete(k) }
 export class Eyes extends Context.Service<Eyes, {
   readonly load: (m: PictureModel, say: Say) => Effect.Effect<unknown, EngineError>
-  readonly read: (m: PictureModel, ask: string, img: ImageData) => Effect.Effect<string, EngineError>
+  readonly read: (m: PictureModel, ask: string, img: ImageData, max?: number) => Effect.Effect<string, EngineError>
 }>()("app/Eyes") {
   static readonly layer = Layer.sync(Eyes, () => {
     const call = client(() => new Worker(new URL("./workers/picture.worker.ts", import.meta.url), { type: "module" }))
-    return { load: (m, say) => call("load", { model: m.id }, [], say), read: (m, ask, img) => call<string>("read", { model: m.id, ask, data: img.data.buffer, width: img.width, height: img.height }, [img.data.buffer as ArrayBuffer]) }
+    return { load: (m, say) => call("load", { model: m.id }, [], say), read: (m, ask, img, max = 16) => call<string>("read", { model: m.id, ask, max, data: img.data.buffer, width: img.width, height: img.height }, [img.data.buffer as ArrayBuffer]) }
   })
 }
 /** The optional WebLLM model that rewords questions and splits long sentences. */
