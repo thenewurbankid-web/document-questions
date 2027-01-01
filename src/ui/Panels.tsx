@@ -8,19 +8,22 @@ import { desk, useDesk } from "../desk.ts"
 
 export const download = (name: string, text: string, type = "text/plain") => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
 
+export const AddFiles = () => {
+  const { busy } = useDesk(), pick = useRef<HTMLInputElement>(null)
+  return <><input ref={pick} type="file" multiple hidden onChange={(e) => { void desk.add([...(e.target.files ?? [])]); e.target.value = "" }} />
+    <button className="primary big" disabled={!!busy} onClick={() => pick.current?.click()}>Add files or a zip</button></>
+}
 export const FilesPane = () => {
-  const { docs, project, errors, open, view, busy, edits, suggested } = useDesk(), pick = useRef<HTMLInputElement>(null), [over, setOver] = useState(false)
-  return <aside className={`files${over ? " over" : ""}`} aria-label="Files" onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void desk.add([...e.dataTransfer.files]) }}>
-    <input ref={pick} type="file" multiple hidden onChange={(e) => { void desk.add([...(e.target.files ?? [])]); e.target.value = "" }} />
-    <button className="primary" disabled={!!busy} onClick={() => pick.current?.click()}>Add files or a zip</button><p className="dim">PDF, pictures, Excel, CSV, Word, text, or a zip of them. They stay in this browser, also for next time.</p>
-    {errors.map((e) => <p key={e} className="error">{e} <button className="link" onClick={desk.dismiss}>Dismiss</button></p>)}
-    <ul>{docs.map((d) => { const c = project.cover.get(d.id), copy = project.copies.get(d.id), pct = (n: number) => `${n > 0 && n < 0.01 ? "<1" : Math.round(n * 100)}%`, hints = suggested.filter((s) => s.doc === d.id).length, named = edits.drawings[d.id]?.marks.filter((m) => m.name && m.kind).length ?? 0
-      return <li key={d.id} className={view === "file" && open?.doc === d.id ? "on" : ""}><button className="doc" onClick={() => desk.openDoc(d.id)}><b>{d.name}</b>
-        {copy ? <span className="dim">Same as {docs.find((x) => x.id === copy)?.name}. Counted once.</span> : d.kind === "ace" ? <span className="dim">{d.ace?.length} ACE sentences</span> : d.kind === "image" ? <span className="dim">{named} outline{named === 1 ? "" : "s"} named, {d.pages[0]!.words.length} words read</span> : c && <><span className="meter"><i className="used" style={{ width: `${c.facts * 100}%` }} /><i className="skip" style={{ width: `${c.skipped * 100}%` }} /></span><span className="dim">{pct(c.facts)} facts, {pct(c.skipped)} headings and labels, {pct(c.open)} not used</span></>}
-        {hints > 0 && <span className="dim">{hints} suggestion{hints === 1 ? "" : "s"} to check</span>}
+  const { docs, project, edits, suggested } = useDesk(), pct = (n: number) => `${n > 0 && n < 0.01 ? "<1" : Math.round(n * 100)}%`
+  return <div className="files"><AddFiles />
+    <ul>{docs.map((d) => { const c = project.cover.get(d.id), copy = project.copies.get(d.id), hints = suggested.filter((s) => s.doc === d.id).length, named = edits.drawings[d.id]?.marks.filter((m) => m.name && m.kind).length ?? 0
+      const line = copy ? `Same as ${docs.find((x) => x.id === copy)?.name}. Counted once.` : d.kind === "ace" ? `${d.ace?.length} ACE sentences` : d.kind === "image" ? (named ? `${named} area${named === 1 ? "" : "s"} named` : "Picture. Open it to name areas.") : c && !c.facts && c.open < 0.01 ? "No facts found, only headings and labels" : c ? `${pct(c.facts)} became facts, ${pct(c.open)} not used` : ""
+      return <li key={d.id}><button className="doc" onClick={() => desk.openDoc(d.id)}><b>{d.name}</b>
+        {!copy && c && d.kind !== "ace" && d.kind !== "image" && <span className="meter"><i className="used" style={{ width: `${c.facts * 100}%` }} /><i className="skip" style={{ width: `${c.skipped * 100}%` }} /></span>}
+        <span className="dim">{line}{hints > 0 && `, ${hints} to check`}</span>
       </button><button className="x" aria-label={`Remove ${d.name}`} onClick={() => { if (window.confirm(`Remove ${d.name} and its facts?`)) void desk.remove(d.id) }}>✕</button></li> })}</ul>
     {docs.length > 0 && <button className="link" onClick={() => { if (window.confirm("Remove all files, facts and edits from this browser?")) void desk.clear() }}>Clear everything</button>}
-  </aside>
+  </div>
 }
 export const Facts = () => {
   const { project, rejected, edits } = useDesk(), [find, setFind] = useState(""), [text, setText] = useState(""), [n, setN] = useState(200), [editing, setEditing] = useState<string>()
@@ -52,7 +55,7 @@ export const TableView = () => {
     return () => table.destroy()
   }, [t, v])
   if (!t) return <p className="empty">No records yet.</p>
-  return <div className="tableview"><div className="row"><select aria-label="Kind of record" value={t.name} onChange={(e) => setPick(e.target.value)}>{types.map((x) => <option key={x.name} value={x.name}>{readable(plural(x.name))} ({x.things.size})</option>)}</select><button onClick={() => tab.current?.download("csv", `${t.name}.csv`, { bom: true })}>Download CSV</button><span className="dim">Click a value to see where it is in the file, or a name in the first column to see everything about it.</span></div><div className="grid"><div ref={box} /></div></div>
+  return <div className="tableview"><div className="row"><select aria-label="Kind of record" value={t.name} onChange={(e) => setPick(e.target.value)}>{types.map((x) => <option key={x.name} value={x.name}>{readable(plural(x.name))} ({x.things.size})</option>)}</select><button onClick={() => tab.current?.download("csv", `${t.name}.csv`, { bom: true })}>Download CSV</button><span className="dim">Tap a value to see it in the file.</span></div><div className="grid"><div ref={box} /></div></div>
 }
 export const Doubts = () => {
   const { project, docs, edits } = useDesk()

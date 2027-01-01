@@ -22,14 +22,14 @@ type Template = "exact" | "similar" | "gaps"
 const wants: Array<[Want, string]> = [["count", "Count"], ["list", "List"], ["sum", "Add up"], ["average", "Average"], ["max", "Largest"], ["min", "Smallest"]]
 
 export const Search = () => {
-  const { ctx, standing, busy } = useDesk(), { v } = ctx, mains = useMemo(() => mainTypes(v), [v])
+  const { ctx, standing } = useDesk(), { v } = ctx, mains = useMemo(() => mainTypes(v), [v])
   const [template, setTemplate] = useState<Template>("exact"), [q, setQ] = useState<Query>(), [res, setRes] = useState<Answered>(), [note, setNote] = useState<{ lines: ReadonlyArray<string>; options?: ReadonlyArray<Option>; key?: string; text?: string }>(), [text, setText] = useState("")
   const first = mains[0]?.name, query: Query | undefined = q && (v.types.has(q.via ?? q.find)) ? q : first ? { find: first, want: "count", where: all() } : undefined
   const full = useMemo(() => query && withStanding({ ...query, similar: template === "similar" }, ctx), [q, first, template, ctx])
   useEffect(() => { let live = true; if (full && template !== "gaps") void answer(full).then((a) => { if (live) setRes(a) }); return () => { live = false } }, [full, template])
   const items = useMemo(() => {
-    const f = query && !text.trim() ? follow(v, query) : [], s = ctx.suggest(text, 8 - Math.min(4, f.length)).map((x) => ({ text: x.text, query: x.query }))
-    return [...f.slice(0, 4), ...s]
+    const f = query && !text.trim() ? follow(v, query) : [], s = ctx.suggest(text, 5 - Math.min(2, f.length)).map((x) => ({ text: x.text, query: x.query }))
+    return [...f.slice(0, 2), ...s]
   }, [text, q, ctx])
   const take = (x: Query) => { setQ(x); setNote(undefined); setTemplate((t) => t === "gaps" ? "exact" : t) }
   const enter = (t: string) => {
@@ -40,29 +40,33 @@ export const Search = () => {
     else if (h.kind === "keep") { if (query) take({ ...query, where: { ...query.where, rules: [...query.where.rules, ...h.rules] } }) }
     else if (h.kind === "clarify") setNote({ lines: [h.ask], options: h.options, key: h.key, text: t })
     else if (h.kind === "none") setNote({ lines: [h.why, ...(h.close.length ? ["These are close to it:"] : [])], options: h.close.map((c) => ({ label: c.text, value: c.query })) })
-    else setNote({ lines: ["Use the chat on the right for that."] })
+    else setNote({ lines: ["Use the chat for that."] })
   }
+  // Do not open a phone's keyboard before the box is touched.
+  useEffect(() => { if (matchMedia("(max-width: 900px)").matches) setTimeout(() => (document.activeElement as HTMLElement | null)?.blur(), 0) }, [])
   const [hot, setHot] = useState(-1), go = () => { const x = items[hot], t = text.trim(); setText(""); setHot(-1); if (x) take(x.query); else if (t) enter(t) }
   const box = useCombobox({ items, inputValue: text, isOpen: true, itemToString: (x) => x?.text ?? "", selectedItem: null, highlightedIndex: hot, onHighlightedIndexChange: (c) => setHot(c.highlightedIndex ?? -1), onSelectedItemChange: (c) => { if (c.selectedItem) { take(c.selectedItem.query); setText(""); setHot(-1) } } })
-  if (!query || !full) return <div className="empty">{busy && busy !== "Starting" ? <><h2>Reading your files</h2><p>{busy}…</p><p>The first time can take a few minutes on a phone. Keep this page open.</p></> : <><h2>Add a file to begin</h2><p>Use the green button, or drop files on it. A zip works too, such as one saved from WhatsApp. Files are read in this browser and never leave your device.</p></>}</div>
+  if (!query || !full) return <p className="empty">No records yet.</p>
   const base = query.via ?? query.find, t = v.types.get(base)!, fields = fieldsOf(v, base)
   const subjects = mains.flatMap((m) => [{ k: m.name, label: readable(plural(m.name)) }, ...[...m.props.values()].filter((p) => p.kind === "name" && p.values.size > 1).map((p) => ({ k: `${p.name}@${m.name}`, label: `${readable(plural(p.name))} in ${readable(plural(m.name))}` }))])
   const nums = [...new Set([...(v.types.get(query.find)?.props.values() ?? []), ...t.props.values()].filter((p) => p.kind === "num").map((p) => p.name))]
   const nexts = nextFilters(v, full, res?.records ?? [], 8)
   const setWant = (want: Want) => take({ ...query, want, ...(want === "count" || want === "list" ? { of: undefined } : { of: query.of ?? nums[0] }) } as Query)
   return <div className="search">
-    <div className="bar"><input {...box.getInputProps({ placeholder: "Ask about your files, or start typing to see questions they can answer", onChange: (e) => { setText(e.currentTarget.value); setHot(-1) }, onKeyDown: (e) => { if (e.key === "Enter") { e.preventDefault(); (e.nativeEvent as any).preventDownshiftDefault = true; go() } } })} aria-label="Search" /><button onClick={go}>Ask</button></div>
+    <div className="bar"><input {...box.getInputProps({ placeholder: "Search or ask", onChange: (e) => { setText(e.currentTarget.value); setHot(-1) }, onKeyDown: (e) => { if (e.key === "Enter") { e.preventDefault(); (e.nativeEvent as any).preventDownshiftDefault = true; go() } } })} aria-label="Search" /><button onClick={go}>Ask</button></div>
     <ul className="suggest" {...box.getMenuProps({ "aria-label": "Suggested questions" })}>{items.map((x, i) => <li key={x.text + i} className={box.highlightedIndex === i ? "hot" : ""} {...box.getItemProps({ item: x, index: i })}>{x.text}</li>)}</ul>
     {note && <div className="note">{note.lines.map((l) => <p key={l}>{l}</p>)}{note.options && <div className="options">{note.options.map((o) => <button key={o.label} onClick={() => { if (typeof o.value === "object") take(o.value as Query); else if (note.key === "lookup") window.dispatchEvent(new CustomEvent("lookup", { detail: o.value })); else { desk.remember(note.key!, String(o.value)); setNote(undefined); setTimeout(() => enter(note.text!), 0) } }}>{o.label}</button>)}</div>}</div>}
     <div className="tabs small" role="tablist">{([["exact", "Exact count", "Values must match exactly"], ["similar", "Find similar", "Close spellings match too"], ["gaps", "Find gaps", "What is missing"]] as const).map(([k, l, h]) => <button key={k} role="tab" aria-selected={template === k} title={h} onClick={() => setTemplate(k)}>{l}</button>)}</div>
     {template === "gaps" ? <Gaps v={v} open={(x) => { setTemplate("exact"); take(x) }} /> : <>
+      <details className="filters"><summary>Filters{query.where.rules.length > 0 && ` (${query.where.rules.length})`}</summary>
       <div className="row"><select aria-label="What to do" value={query.want} onChange={(e) => setWant(e.target.value as Want)}>{wants.filter(([w]) => nums.length || w === "count" || w === "list").map(([w, l]) => <option key={w} value={w}>{l}</option>)}</select>
         {query.of && <select aria-label="Which number" value={query.of} onChange={(e) => take({ ...query, of: e.target.value })}>{nums.map((n) => <option key={n} value={n}>{readable(n)}</option>)}</select>}{query.of && <span>of the</span>}
         <select aria-label="Of what" value={query.via ? `${query.find}@${query.via}` : query.find} onChange={(e) => { const [find, via] = e.target.value.split("@") as [string, string?], same = (via ?? find) === base; take({ find, ...(via ? { via } : {}), want: query.of && !same ? "count" : query.want, ...(query.of && same ? { of: query.of } : {}), where: same ? query.where : all() }) }}>{subjects.map((s) => <option key={s.k} value={s.k}>{s.label}</option>)}</select></div>
       <QueryBuilder fields={fields} query={query.where as unknown as RuleGroupType} onQueryChange={(g) => { if (JSON.stringify(strip(g as unknown as Group)) !== JSON.stringify(strip(query.where))) setQ({ ...query, where: g as unknown as Group }) }} showNotToggle addRuleToNewGroups translations={{ addRule: { label: "Add filter" }, addGroup: { label: "Add group" }, removeRule: { label: "✕", title: "Remove filter" }, removeGroup: { label: "✕", title: "Remove group" }, notToggle: { label: "None of these" } }} combinators={[{ name: "and", value: "and", label: "all of" }, { name: "or", value: "or", label: "any of" }]} />
+      </details>
+      <div className="card"><p><b>Understood:</b> {understood(full)}</p><p className="dim">{plan(full, v).join(". ")}.</p>{res && <Result key={JSON.stringify(res.query)} a={res} compact />}</div>
       {nexts.length > 0 && <div className="chips"><span className="dim">Narrow to</span>{nexts.map((n) => <button key={n.label} className="chip" onClick={() => take({ ...query, where: { ...query.where, combinator: query.where.rules.length ? query.where.combinator : "and", rules: [...query.where.rules, n.rule] } })}>{n.label} <span>{n.n}</span></button>)}</div>}
-      {standing.length > 0 && <p className="dim">The filters you asked to keep, shown in the chat, apply here too.</p>}
-      <div className="card"><p><b>Understood:</b> {understood(full)}</p><p className="dim">{plan(full, v).join(". ")}.</p>{res && <Result key={JSON.stringify(res.query)} a={res} />}</div></>}
+      {standing.length > 0 && <p className="dim">The filters you asked to keep, shown in the chat, apply here too.</p>}</>}
   </div>
 }
 const strip = (g: Group): unknown => [g.combinator, !!g.not, g.rules.map((r) => "rules" in r ? strip(r) : [r.field, r.operator, r.value])]

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { readable } from "../core/ace.ts"
 import { type Action, type Ask, fill, type FlowId, hear, menu, next, type Slots } from "../core/flows.ts"
 import { matcher, type Option } from "../core/fuzzy.ts"
@@ -9,14 +9,16 @@ import { Result, SideBySide } from "./Answer.tsx"
 interface Msg { readonly id: number; readonly from: "you" | "tool"; readonly lines: ReadonlyArray<string>; readonly ask?: Ask; readonly answered?: Answered; readonly side?: Side; readonly menu?: boolean }
 type Waiting = { readonly flow: FlowId; readonly slots: Slots; readonly ask: Ask } | { readonly clarify: string; readonly key: string; readonly text: string; readonly ask: Ask }
 let id = 0
-const intro: Msg = { id: 0, from: "tool", lines: ["I can do these seven things with your files. Pick one, or type it in your own words."], menu: true }
+const intro: Msg = { id: 0, from: "tool", lines: ["What do you want to know?"] }
 
 /** The panel talks only through this component, so a model can take over the same place later. */
 export const Chat = () => {
-  const { ctx, standing, busy } = useDesk()
+  const { ctx, standing, busy, view } = useDesk(), place = useRef(0)
   const [log, setLog] = useState<ReadonlyArray<Msg>>([intro]), [text, setText] = useState(""), [waiting, setWaiting] = useState<Waiting>(), [working, setWorking] = useState(false)
   const end = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null)
   useEffect(() => { const log = end.current?.closest(".log"); if (log) log.scrollTop = log.scrollHeight }, [log, working])
+  // Coming back from a file returns to the same place in the chat.
+  useLayoutEffect(() => { const log = end.current?.closest(".log"); if (log) log.scrollTop = place.current }, [view])
   const post = (m: Omit<Msg, "id">) => setLog((l) => [...l, { ...m, id: ++id }])
   const tool = (lines: ReadonlyArray<string>, more: Partial<Msg> = {}) => post({ from: "tool", lines, ...more })
 
@@ -78,20 +80,23 @@ export const Chat = () => {
     post({ from: "you", lines: [t] }); await read(t)
   }
   const start = (flow: FlowId, label: string) => { post({ from: "you", lines: [label] }); void go(flow, {}) }
-  useEffect(() => { const f = (e: Event) => { const thing = (e as CustomEvent<string>).detail; post({ from: "you", lines: [`Look up ${readable(thing)}`] }); void go("lookup", { thing }) }; window.addEventListener("lookup", f); return () => window.removeEventListener("lookup", f) }, [])
+  useEffect(() => { const f = (e: Event) => { desk.showChat(); const thing = (e as CustomEvent<string>).detail; post({ from: "you", lines: [`Look up ${readable(thing)}`] }); void go("lookup", { thing }) }; window.addEventListener("lookup", f); return () => window.removeEventListener("lookup", f) }, [])
+  const asks = waiting ? [] : ctx.suggest(text, text.trim() ? 4 : 5), ask = (x: (typeof asks)[number]) => { setText(""); post({ from: "you", lines: [x.text] }); void go(...fromQuery(x.query)) }, off = working || !!busy
   const last = log.at(-1), typed = waiting && text.trim() ? matcher(waiting.ask.options)(text, 6).close : []
   return <aside className="chat" aria-label="Chat">
-    <div className="log">{log.map((m) => <div key={m.id} className={`msg ${m.from}`}>
+    <div className="log" onScroll={(e) => { if (e.currentTarget.clientHeight) place.current = e.currentTarget.scrollTop }}>{log.map((m) => <div key={m.id} className={`msg ${m.from}`}>
       {m.lines.map((l, i) => <p key={i}>{l}</p>)}
+      {m.id === 0 && log.length === 1 && <div className="examples">{ctx.suggest("", 5).map((x) => <button key={x.text} disabled={off} onClick={() => ask(x)}>{x.text}</button>)}</div>}
       {m.menu && <div className="menu">{menu.map((x) => <button key={x.id} disabled={working || !!busy || (!ctx.v.types.size && x.id !== "edit")} onClick={() => start(x.id, x.label)}><b>{x.label}</b><span>{x.hint}</span></button>)}</div>}
       {m.ask && <Options ask={m.ask} live={(m.id === last?.id || m.ask.slot === "suggest") && !working} pick={(o) => void choose(o, m)} />}
       {m.answered && <Result a={m.answered} compact />}{m.side && <SideBySide s={m.side} />}
     </div>)}{working && <p className="dim">Working…</p>}<div ref={end} /></div>
     <div className="compose">
       {standing.length > 0 && <div className="chips">{standing.map((r, i) => <button key={i} className="chip on" onClick={() => desk.standing(standing.filter((_, k) => k !== i))} title="Remove">Always {say(r)} ✕</button>)}</div>}
+      {!waiting && text.trim() && asks.length > 0 && <div className="typed">{asks.map((x) => <button key={x.text} disabled={off} onClick={() => ask(x)}>{x.text}</button>)}</div>}
       {typed.length > 0 && <div className="typed">{typed.map((o, i) => <button key={i} onClick={() => { setText(""); void choose(o) }}>{o.label}</button>)}</div>}
-      <form onSubmit={(e) => { e.preventDefault(); void send() }}><input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={waiting ? "Type to search the choices" : "Pick from the menu, or type"} aria-label="Message" /><button disabled={working || !text.trim()}>Send</button></form>
-      <div className="flows">{menu.map((x) => <button key={x.id} title={x.hint} disabled={working || !!busy || (!ctx.v.types.size && x.id !== "edit")} onClick={() => start(x.id, x.label)}>{x.label}</button>)}</div>
+      <form onSubmit={(e) => { e.preventDefault(); void send() }}><input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={waiting ? "Type to search the choices" : "Type a question"} aria-label="Message" /><button className="primary" disabled={working || !text.trim()}>Send</button></form>
+      <button className="link can" disabled={off} onClick={() => { setWaiting(undefined); tool(["These are the things I can do."], { menu: true }) }}>What can you do?</button>
     </div></aside>
 }
 const fromQuery = (q: any): [FlowId, Slots] => { const s = { find: { find: q.find, ...(q.via ? { via: q.via } : {}) }, rules: q.where.rules, ready: true }; return q.want === "count" || q.want === "list" ? [q.want, s] : ["total", { ...s, want: q.want, of: { of: q.of, find: q.via ?? q.find } }] }

@@ -1,3 +1,4 @@
+import { Back } from "./FileView.tsx"
 import { createImageAnnotator, type ImageAnnotator } from "@annotorious/annotorious"
 import "@annotorious/annotorious/annotorious.css"
 import { Effect } from "effect"
@@ -52,7 +53,7 @@ export const Picture = ({ doc }: { doc: Doc }) => {
     } catch (e) { setMsg(`The outlines could not be found: ${(e as Error).message}`) }
   }
   const m = drawing.marks.find((x) => x.id === pick), s = drawing.scale, area = m && s ? polygonArea(m.points) * (s.length / s.px) ** 2 : 0, wait = drawing.marks.filter((x) => !x.kind && x.name), blank = drawing.marks.filter((x) => x.found && !x.name)
-  return <div className="file"><div className="row head"><b>{doc.name}</b>{([["select", "Select"], ["rectangle", "Draw box"], ["polygon", "Draw outline"], ["scale", "Set scale"], ["number", "Number by clicking"]] as const).map(([k, l]) => <button key={k} aria-pressed={tool === k} onClick={() => { setTool(k); setPts([]) }}>{l}</button>)}<button className="primary" onClick={() => void detect()}>Find outlines</button>{s && <span className="dim">Scale: {Math.round(s.px)} pixels is {s.length} {s.unit}</span>}</div>
+  return <div className="file"><div className="row head"><Back /><b>{doc.name}</b>{([["select", "Select"], ["rectangle", "Draw box"], ["polygon", "Draw outline"], ["scale", "Set scale"], ["number", "Number by clicking"]] as const).map(([k, l]) => <button key={k} aria-pressed={tool === k} onClick={() => { setTool(k); setPts([]) }}>{l}</button>)}<button className="primary" onClick={() => void detect()}>Find outlines</button>{s && <span className="dim">Scale: {Math.round(s.px)} pixels is {s.length} {s.unit}</span>}</div>
     {msg && <p className="note">{msg}</p>}{tool === "polygon" && <p className="dim">Click each corner, then double-click the last one.</p>}{tool === "scale" && <p className="dim">{pts.length === 2 ? "How long is that line?" : "Click the two ends of a line whose length you know."}</p>}
     <div className="split"><div className="page"><div className="pic">{url ? <img ref={img} src={url} alt={doc.name} onLoad={ready} /> : <p className="dim">The picture is no longer stored in this browser. Add it again.</p>}
       {tool === "number" && <div className="cover" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(), k = img.current!.naturalWidth / r.width, x = (e.clientX - r.left) * k, y = (e.clientY - r.top) * k; const hit = live.current.marks.filter((q) => inside(q.points, x, y)).sort((a, b) => polygonArea(a.points) - polygonArea(b.points))[0]; if (hit && kind.trim()) { setPick(hit.id); change(hit.id, { name: String(count), kind: kind.trim() }); setCount(count + 1) } }} />}

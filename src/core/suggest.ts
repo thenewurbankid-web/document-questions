@@ -35,7 +35,7 @@ export const suggestions = (v: Vocab) => {
     const words = typed.trim().replace(/\b(tell|me|the|a|an|is|are|by|how|many|what|which|calculate|of)\b/gi, " ").trim()
     if (!words) { const seen = new Map<string, number>(); return best.filter((s) => { const k = s.query.find + s.query.want; const n = seen.get(k) ?? 0; seen.set(k, n + 1); return n < 1 }).slice(0, limit) }
     let hits = index.search(words); if (!hits.length) hits = index.search(words, { combineWith: "OR" })
-    return hits.slice(0, 60).map((h) => ({ s: out[h.id as number]!, r: h.score + out[h.id as number]!.weight * 0.4 })).sort((a, b) => b.r - a.r).slice(0, limit).map((x) => x.s)
+    return hits.slice(0, 60).map((h) => ({ s: out[h.id as number]!, r: h.score + out[h.id as number]!.weight * 0.4 })).sort((a, b) => b.r - a.r).map((x) => x.s).filter((s, i, l) => l.findIndex((o) => o.text === s.text) === i).slice(0, limit)
   }
 }
 export interface NextFilter { readonly label: string; readonly rule: Rule; readonly n: number }

@@ -9,7 +9,7 @@ import { suggestions } from "./core/suggest.ts"
 import type { Doc, Drawing, Fact, Guide, Sentence, Src } from "./core/types.ts"
 import { Files, Kb, runtime, Store } from "./services.ts"
 
-export type View = "search" | "file" | "facts" | "table" | "suggested" | "doubts"
+export type View = "ask" | "files" | "search" | "file" | "facts" | "table" | "suggested" | "doubts"
 export interface Answered extends Omit<Answer, "proof"> { readonly sources: ReadonlyArray<Sentence> }
 export interface Side { readonly title: string; readonly head: ReadonlyArray<string>; readonly rows: ReadonlyArray<ReadonlyArray<string>>; readonly sources: ReadonlyArray<Sentence> }
 export interface State {
@@ -17,10 +17,10 @@ export interface State {
   readonly memory: Record<string, string>; readonly standing: ReadonlyArray<Rule>
   readonly suggested: ReadonlyArray<Suggestion>; readonly project: Project; readonly ctx: Context; readonly rejected: ReadonlyMap<number, string>
   readonly busy: string; readonly errors: ReadonlyArray<string>
-  readonly view: View; readonly open?: { readonly doc: string; readonly page: number; readonly words: ReadonlyArray<number>; readonly shape?: string }
+  readonly view: View; readonly back: View; readonly open?: { readonly doc: string; readonly page: number; readonly words: ReadonlyArray<number>; readonly shape?: string }
 }
 const none = build([], [], noEdits), emptyV = vocab([])
-let state: State = { docs: [], guides: [], own: [], edits: noEdits, memory: {}, standing: [], suggested: [], project: none, ctx: { v: emptyV, project: none, memory: {}, standing: [], suggest: () => [] }, rejected: new Map(), busy: "Starting", errors: [], view: "search" }
+let state: State = { docs: [], guides: [], own: [], edits: noEdits, memory: {}, standing: [], suggested: [], project: none, ctx: { v: emptyV, project: none, memory: {}, standing: [], suggest: () => [] }, rejected: new Map(), busy: "Starting", errors: [], view: "ask", back: "files" }
 const listeners = new Set<() => void>()
 const put = (p: Partial<State>) => { state = { ...state, ...p }; if (p.memory || p.standing) state = { ...state, ctx: { ...state.ctx, memory: state.memory, standing: state.standing } }; listeners.forEach((l) => l()) }
 export const useDesk = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, () => state)
@@ -52,6 +52,7 @@ const rebuild = () => chain = chain.then(async () => {
   await save()
 })
 
+const from = () => state.view === "file" ? {} : { back: state.view }
 export const desk = {
   start: async () => {
     const out = await runtime.runPromiseExit(Effect.gen(function* () { const f = yield* Files, s = yield* Store; return { guides: yield* f.guides, saved: yield* s.load } }))
@@ -75,8 +76,8 @@ export const desk = {
     put({ own: [...state.own, ...r.value.guides], errors: r.value.errors.map((e) => `${e.file}: ${e.message}`) })
     await rebuild()
   },
-  remove: async (id: string) => { blobs.delete(id); await runtime.runPromise(Effect.gen(function* () { yield* (yield* Store).drop(id) })); put({ docs: state.docs.filter((d) => d.id !== id), ...(state.open?.doc === id ? { open: undefined, view: "search" as const } : {}) }); await rebuild() },
-  clear: async () => { for (const d of state.docs) await runtime.runPromise(Effect.gen(function* () { yield* (yield* Store).drop(d.id) })); blobs.clear(); put({ docs: [], own: [], edits: noEdits, memory: {}, standing: [], open: undefined, view: "search", errors: [] }); await rebuild() },
+  remove: async (id: string) => { blobs.delete(id); await runtime.runPromise(Effect.gen(function* () { yield* (yield* Store).drop(id) })); put({ docs: state.docs.filter((d) => d.id !== id), ...(state.open?.doc === id ? { open: undefined, view: "files" as const } : {}) }); await rebuild() },
+  clear: async () => { for (const d of state.docs) await runtime.runPromise(Effect.gen(function* () { yield* (yield* Store).drop(d.id) })); blobs.clear(); put({ docs: [], own: [], edits: noEdits, memory: {}, standing: [], open: undefined, view: "ask", errors: [] }); await rebuild() },
   blob: async (id: string) => { const b = blobs.get(id) ?? await runtime.runPromise(Effect.gen(function* () { return yield* (yield* Store).blob(id) })); if (b) blobs.set(id, b); return b },
   edit: (f: (e: Edits) => Edits) => { put({ edits: f(state.edits) }); return rebuild() },
   addFact: (fact: Fact, replaces: ReadonlyArray<string> = []) => desk.addText(factAce(fact), fact.src, replaces, fact),
@@ -96,8 +97,10 @@ export const desk = {
   forget: () => { put({ memory: {} }); void save() },
   standing: (r: ReadonlyArray<Rule>) => { put({ standing: r }); void save() },
   show: (view: View) => put({ view }),
-  openDoc: (doc: string, page = 0) => put({ view: "file", open: { doc, page, words: [] } }),
-  openSrc: (s: Src) => put({ view: "file", open: s }),
+  /** On a phone the chat is a page of its own. On a wide screen it is always there. */
+  showChat: () => { if (matchMedia("(max-width: 900px)").matches) put({ view: "ask" }) },
+  openDoc: (doc: string, page = 0) => put({ ...from(), view: "file", open: { doc, page, words: [] } }),
+  openSrc: (s: Src) => put({ ...from(), view: "file", open: s }),
   say: (busy: string) => put({ busy }),
   dismiss: () => put({ errors: [] })
 }
