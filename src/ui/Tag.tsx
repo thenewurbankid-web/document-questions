@@ -1,14 +1,15 @@
 import { Effect } from "effect"
-import { type ReactNode, useEffect, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { pageAsk, parseReading } from "../core/reading.ts"
 import type { Box } from "../core/numbers.ts"
 import type { Mark } from "../core/types.ts"
 import { desk } from "../desk.ts"
+import { useAt } from "./FileView.tsx"
 import { canRunModels, Eyes, type PictureModel, pictureModels, removeModels, runtime } from "../services.ts"
 
 export interface Choice { readonly id: string; readonly label: string; readonly hint: string; readonly go: () => void }
 /** What a file view shows first: one question and a few things to do. */
-export const Actions = ({ list }: { list: ReadonlyArray<Choice> }) => <div className="actions"><h3>What do you want to do?</h3>{list.map((a) => <button key={a.id} onClick={a.go}><b>{a.label}</b><span>{a.hint}</span></button>)}</div>
+export const Actions = ({ list }: { list: ReadonlyArray<Choice> }) => { const { inline } = useAt(); return <div className="actions"><h3>What do you want to do?</h3>{list.filter((a) => a.id !== "ask" || !inline).map((a) => <button key={a.id} onClick={a.go}><b>{a.label}</b><span>{a.hint}</span></button>)}</div> }
 export const askAbout = (): Choice => ({ id: "ask", label: "Ask a question", hint: "About everything in your files", go: () => { desk.showChat(); setTimeout(() => document.querySelector<HTMLInputElement>(".compose input")?.focus(), 100) } })
 
 const chosen = { get: () => { try { return localStorage.getItem("picture-model") } catch { return null } }, set: (id: string) => { try { localStorage.setItem("picture-model", id) } catch { /* private window */ } } }
@@ -34,6 +35,8 @@ type Pair = readonly [string, string]
 /** Names one region and holds its facts. Everything here ends up in the knowledge base. */
 export const TagForm = ({ mark, kind = "", picture, onSave, onDelete, children }: { mark: Mark; kind?: string; picture?: () => ImageData | null; onSave: (m: Pick<Mark, "name" | "kind" | "facts">) => void; onDelete: () => void; children?: ReactNode }) => {
   const [name, setName] = useState(mark.name), [what, setWhat] = useState(mark.kind || kind), [facts, setFacts] = useState<ReadonlyArray<Pair>>([...mark.facts, ["", ""]]), [msg, setMsg] = useState("")
+  // In the chat the form can open below the picture, out of sight.
+  const form = useRef<HTMLFormElement>(null); useEffect(() => { form.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }) }, [])
   const put = (i: number, p: Pair) => setFacts((f) => { const n = f.map((x, j) => j === i ? p : x); return n.at(-1)!.some(Boolean) ? [...n, ["", ""]] : n })
   const read = async (m: PictureModel) => {
     const img = picture?.(); if (!img) return
@@ -45,7 +48,7 @@ export const TagForm = ({ mark, kind = "", picture, onSave, onDelete, children }
       setMsg(all.length || text ? "Check what the AI filled in, then save." : "The AI found nothing to read here.")
     } catch (e) { setMsg(`The AI model could not run: ${(e as Error).message}`) }
   }
-  return <form className="fact tag" aria-label="Tag this region" onSubmit={(e) => { e.preventDefault(); onSave({ name: name.trim(), kind: what.trim(), facts: facts.map(([a, b]) => [a.trim(), b.trim()] as const).filter(([a, b]) => a && b) }) }}>
+  return <form ref={form} className="fact tag" aria-label="Tag this region" onSubmit={(e) => { e.preventDefault(); onSave({ name: name.trim(), kind: what.trim(), facts: facts.map(([a, b]) => [a.trim(), b.trim()] as const).filter(([a, b]) => a && b) }) }}>
     <h3>{mark.name ? "This tag" : "Tag this region"}</h3>{mark.guess && !mark.name && <p className="dim">The AI read {mark.guess} here, but was not sure.</p>}
     <label>Name or number<input name="name" value={name} onChange={(e) => setName(e.target.value)} required placeholder="Signature" /></label>
     <label>What it is<input name="kind" list="types" value={what} onChange={(e) => setWhat(e.target.value)} required placeholder="stamp, room, total, person" /></label>{children}

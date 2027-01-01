@@ -67,5 +67,5 @@ export const follow = (v: Vocab, q: Query): Array<{ readonly text: string; reado
   const out: Array<Query> = [{ find: base, want: "count", where: q.where }]
   for (const p of t.props.values()) if (p.kind === "num" && p.things > t.things.size * 0.3) out.push({ find: base, want: "sum", of: p.name, where: q.where })
   for (const p of [...t.props.values()].filter((p) => p.kind === "name" && !used.has(p.name)).sort((a, b) => b.things - a.things).slice(0, 4)) out.push({ find: p.name, via: base, want: "list", where: q.where })
-  return out.filter((x) => JSON.stringify([x.find, x.want, x.of]) !== JSON.stringify([q.find, q.want, q.of])).slice(0, 6).map((query) => ({ text: understood(query).replace(/\.$/, ""), query }))
+  return out.filter((x) => JSON.stringify([x.find, x.want, x.of]) !== JSON.stringify([q.find, q.want, q.of])).slice(0, 6).map((query) => ({ text: understood(query).replace(/^./, (c) => c.toUpperCase()).replace(/\.$/, ""), query }))
 }

@@ -1,36 +1,51 @@
-import { plural, properName, readable } from "./ace.ts"
+import { plural, properName, readable, singular } from "./ace.ts"
 import { type Option, matcher } from "./fuzzy.ts"
 import { core, interpret } from "./interpret.ts"
 import { distance } from "./names.ts"
 import { factFrom, type Project } from "./project.ts"
-import { all, isGroup, plan, type Query, type Rule, understood, type Vocab } from "./query.ts"
+import { plain, told as listed, understood, value as shown } from "./english.ts"
+import { ruleAce, ruleSaid } from "./ruling.ts"
+import { told } from "./telling.ts"
+import { all, amount, convert, fmt, isGroup, mainUnit, plan, type Query, type Rule, type Vocab } from "./query.ts"
 import { mainTypes, nextFilters, type Suggestion } from "./suggest.ts"
-import type { Fact } from "./types.ts"
+import { tidy } from "./tidy.ts"
+import type { Doc, Fact, Src } from "./types.ts"
 import { factAce } from "./ace.ts"
 
 /**
  * The chat without a model: a fixed menu of flows. Each flow asks for what it needs, one choice at a time,
  * and every choice comes from the loaded facts. Nothing outside the menu is attempted.
  */
-export type FlowId = "count" | "total" | "list" | "lookup" | "compare" | "gaps" | "edit"
+export type FlowId = "count" | "total" | "list" | "lookup" | "compare" | "gaps" | "edit" | "group" | "find" | "tag" | "tell" | "rule" | "open"
 export const menu: ReadonlyArray<{ readonly id: FlowId; readonly label: string; readonly hint: string }> = [
   { id: "count", label: "Count", hint: "How many records match" },
   { id: "total", label: "Total", hint: "Add up, average, largest or smallest" },
   { id: "list", label: "List or find", hint: "Show the records that match" },
   { id: "lookup", label: "Look up one record", hint: "Everything known about one thing" },
   { id: "compare", label: "Compare two", hint: "Two records or two names side by side" },
+  { id: "group", label: "Group", hint: "Counts and totals for each name or year" },
+  { id: "find", label: "Search the files", hint: "Where something is written" },
   { id: "gaps", label: "Gaps and doubts", hint: "What is missing or uncertain" },
-  { id: "edit", label: "Add or fix a fact", hint: "Change the knowledge base" }
+  { id: "edit", label: "Add or fix a fact", hint: "You say it, I save it after your yes" },
+  { id: "tag", label: "Tag part of a file", hint: "Mark a region and add its facts" },
+  { id: "rule", label: "Teach me a rule", hint: "Such as: orders with no date are incomplete" }
 ]
 export type Slots = Readonly<Record<string, any>>
-export interface Context { readonly v: Vocab; readonly project: Project; readonly memory: Readonly<Record<string, string>>; readonly standing: ReadonlyArray<Rule>; readonly suggest: (t: string, n?: number) => ReadonlyArray<Suggestion> }
+export interface Context { readonly v: Vocab; readonly project: Project; readonly memory: Readonly<Record<string, string>>; readonly standing: ReadonlyArray<Rule>; readonly suggest: (t: string, n?: number) => ReadonlyArray<Suggestion>; readonly docs?: ReadonlyArray<Doc>; /** The file the person is looking at. */ readonly here?: Src }
 export interface Ask { readonly slot: string; readonly text: string; readonly options: ReadonlyArray<Option>; readonly free?: boolean; readonly say?: ReadonlyArray<string> }
 export type Action =
   | { readonly do: "query"; readonly query: Query }
   | { readonly do: "record"; readonly thing: string }
   | { readonly do: "compare"; readonly field: string; readonly a: string; readonly b: string }
   | { readonly do: "doubts" }
-  | { readonly do: "save"; readonly fact: Fact; readonly replaces: ReadonlyArray<string> }
+  | { readonly do: "save"; readonly facts: ReadonlyArray<Fact>; readonly replaces: ReadonlyArray<string> }
+  | { readonly do: "group"; readonly query: Query; readonly by: string }
+  | { readonly do: "search"; readonly text: string }
+  | { readonly do: "file"; readonly src: Src; readonly tag: boolean }
+  | { readonly do: "panel"; readonly panel: Panel }
+  | { readonly do: "rule"; readonly text: string; readonly type: string; readonly then: string }
+  | { readonly do: "nothing" }
+export type Panel = "facts" | "table" | "suggested" | "doubts" | "files" | "history"
 export type Step = { readonly ask: Ask } | { readonly say: ReadonlyArray<string>; readonly action: Action }
 
 const NONE = "__none", o = (label: string, value: unknown, hint?: string): Option => hint ? { label, value, hint } : { label, value }
@@ -70,8 +85,8 @@ const checkNames = (q: Query, ctx: Context): Ask | null => {
     if (isGroup(r) || r.operator === "lacks" || r.operator === "has" || typeof r.value !== "string" || !/^[A-Z]/.test(r.value) || /\d/.test(r.value) || ctx.memory[`spell:${r.value}`]) continue
     const s = spellings(r.value, r.field, ctx); if (!s.included.length && !s.similar.length) continue
     const n = s.included.length + 1
-    return { slot: `spell:${r.value}`, text: s.included.length ? `For ${readable(r.value)} I include ${n} spellings: ${[r.value, ...s.included].map(readable).join("; ")}. Is that right?` : `I use only ${readable(r.value)}. Is that right?`,
-      say: s.similar.length ? [`Not included, though similar: ${s.similar.map(readable).join("; ")}.`] : [],
+    return { slot: `spell:${r.value}`, text: s.included.length ? `I found ${n} spellings of ${readable(r.value)}: ${[r.value, ...s.included].map(readable).join("; ")}. Are they all the same?` : `I'll count only ${readable(r.value)}. Is that right?`,
+      say: s.similar.length ? [`These look similar, but I left them out: ${s.similar.map(readable).join("; ")}.`] : [],
       options: [o(s.included.length ? n === 2 ? "Yes, both are the same" : `Yes, all ${n} are the same` : "Yes, only that one", "yes"), ...s.similar.map((x) => o(`Also include ${readable(x)}`, { include: x, main: r.value })), ...s.included.map((x) => o(`Leave out ${readable(x)}`, { leave: x, main: r.value, group: [r.value, ...s.included] }))] }
   }
   return null
@@ -80,7 +95,7 @@ export const withStanding = (q: Query, ctx: Context): Query => {
   const t = ctx.v.types.get(q.via ?? q.find), extra = ctx.standing.filter((s) => (s.field === "quality" ? t?.qualities.size : t?.props.has(s.field)) && !q.where.rules.some((r) => !isGroup(r) && r.field === s.field && r.value === s.value))
   return extra.length ? { ...q, where: { ...q.where, rules: [...q.where.rules, ...extra] } } : q
 }
-const lead = (q: Query, ctx: Context, notes: ReadonlyArray<string> = []) => [`I understood: ${understood(q)}`, ...notes, `What I will do: ${plan(q, ctx.v).map((s, i) => (i ? s[0]!.toLowerCase() + s.slice(1) : s)).join(", then ")}.`]
+const lead = (q: Query, ctx: Context, notes: ReadonlyArray<string> = []) => [...notes, `You want to ${q.want === "list" ? "see" : "know"} ${understood(q)}. I'll ${plan(q, ctx.v).join(", then ")}.`]
 
 const queryStep = (s: Slots, want: Query["want"], ctx: Context, of?: string): Step => {
   const base = s.find as { find: string; via?: string }, rules: ReadonlyArray<Rule> = s.rules ?? []
@@ -90,7 +105,7 @@ const queryStep = (s: Slots, want: Query["want"], ctx: Context, of?: string): St
   if (!s.ready) {
     const have = new Set(fixed.map((r) => r.field + JSON.stringify(r.value))), list = filters(ctx.v, base.via ?? base.find).filter((x) => !have.has((x.value as Rule).field + JSON.stringify((x.value as Rule).value)))
     const first = nextFilters(ctx.v, q, [], 6).map((n) => o(n.label, n.rule, `${n.n}`)), seen = new Set(first.map((f) => f.label))
-    return { ask: { slot: "filter", text: fixed.length ? `So far: ${understood(q)} Add another filter?` : "Any filter? Pick one, or type a name, number or year.", options: [o(fixed.length ? "No, answer now" : "No filter, use all", NONE), ...first, ...list.filter((x) => !seen.has(x.label))] } }
+    return { ask: { slot: "filter", text: fixed.length ? `So far I have ${understood(q)}. Do you want to narrow it further?` : "Do you want to narrow it down? Pick one, or type a name, number or year.", options: [o(fixed.length ? "No, answer now" : "No filter, use all", NONE), ...first, ...list.filter((x) => !seen.has(x.label))] } }
   }
   const c = checkNames(q, ctx); if (c) return { ask: c }
   return { say: lead(q, ctx, s.notes), action: { do: "query", query: q } }
@@ -100,7 +115,7 @@ export const next = (flow: FlowId, s: Slots, ctx: Context): Step => {
   const { v } = ctx
   switch (flow) {
     case "count": case "list":
-      if (!s.find) return { ask: { slot: "find", text: flow === "count" ? "What should I count?" : "What should I list?", options: subjects(v) } }
+      if (!s.find) return { ask: { slot: "find", text: flow === "count" ? "What would you like me to count?" : "What would you like to see?", options: subjects(v) } }
       return queryStep(s, flow, ctx)
     case "total": {
       if (!s.of) { const opts = mainTypes(v).flatMap((t) => [...t.props.values()].filter((p) => p.kind === "num").map((p) => o(`${cap(readable(p.name))} of ${readable(plural(t.name))}`, { of: p.name, find: t.name }, `${p.things}`))); return { ask: { slot: "of", text: opts.length ? "Which number?" : "No numbers were read from these files yet.", options: opts } } }
@@ -109,14 +124,14 @@ export const next = (flow: FlowId, s: Slots, ctx: Context): Step => {
     }
     case "lookup":
       if (!s.thing) return { ask: { slot: "thing", text: "Which record or name? Type part of it.", options: things(v) } }
-      return { say: [`I understood: look up ${readable(s.thing)}.`, "What I will do: show every fact that mentions it."], action: { do: "record", thing: s.thing } }
+      return { say: [...(s.notes ?? []), `${s.notes?.length ? "Here is the rest of what" : "Here is everything"} I know about ${readable(s.thing)}.`], action: { do: "record", thing: s.thing } }
     case "compare": {
       if (!s.field) return { ask: { slot: "field", text: s.fields ? `Compare ${readable(s.a)} and ${readable(s.b)} as what?` : "What do you want to compare?", options: s.fields ?? [...mainTypes(v).map((t) => o(`Two ${readable(plural(t.name))}`, `type:${t.name}`)), ...mainTypes(v).flatMap((t) => [...t.props.values()].filter((p) => p.kind === "name" && p.values.size > 1).map((p) => o(`Two ${readable(plural(p.name))} in ${readable(plural(t.name))}`, `${t.name}:${p.name}`)))] } }
       const [t, p] = (s.field as string).split(":") as [string, string], opts = t === "type" ? [...(v.types.get(p)?.things ?? [])].map((x) => o(readable(x), x)) : [...(v.types.get(t)?.props.get(p)?.values ?? [])].sort((a, b) => b[1] - a[1]).map(([x, n]) => o(readable(x), x, `${n}`))
       if (!s.a) return { ask: { slot: "a", text: "The first one?", options: opts } }
       if (!s.b) return { ask: { slot: "b", text: `Compare ${readable(s.a)} with?`, options: opts.filter((x) => x.value !== s.a) } }
       if (t !== "type") for (const x of [s.a, s.b]) { const c = checkNames({ find: t, want: "list", where: all({ field: p, operator: "=", value: x }) }, ctx); if (c) return { ask: c } }
-      return { say: [`I understood: compare ${readable(s.a)} with ${readable(s.b)}.`, t === "type" ? "What I will do: put their facts side by side." : `What I will do: find the ${readable(plural(t))} of each, then count them and add up their numbers.`], action: { do: "compare", field: s.field, a: s.a, b: s.b } }
+      return { say: [t === "type" ? `Here are ${readable(s.a)} and ${readable(s.b)} side by side.` : `To compare ${readable(s.a)} with ${readable(s.b)}, I'll take the ${readable(plural(t))} of each, count them and add up their numbers.`], action: { do: "compare", field: s.field, a: s.a, b: s.b } }
     }
     case "gaps": {
       if (!s.pick) {
@@ -124,7 +139,7 @@ export const next = (flow: FlowId, s: Slots, ctx: Context): Step => {
         for (const t of mainTypes(v)) for (const p of t.props.values()) { const n = t.things.size - p.things; if (n > 0 && p.things > t.things.size * 0.2) opts.push(o(`${cap(readable(plural(t.name)))} with no ${readable(p.name)}`, { find: t.name, field: p.name }, `${n}`)) }
         return { ask: { slot: "pick", text: opts.length ? "Which gap or doubt?" : "I found no gaps and have no questions.", options: opts } }
       }
-      if (s.pick === "doubts") return { say: ["I understood: go through the open questions.", "What I will do: show them, so you can settle each one."], action: { do: "doubts" } }
+      if (s.pick === "doubts") return { say: ["These are the things I wasn't sure about. You can settle each one."], action: { do: "doubts" } }
       return queryStep({ find: { find: s.pick.find }, rules: [{ field: s.pick.field, operator: "lacks", value: "" }], ready: true }, "list", { ...ctx, standing: [] })
     }
     case "edit": {
@@ -135,10 +150,49 @@ export const next = (flow: FlowId, s: Slots, ctx: Context): Step => {
       if (!s.value) { const vals = [...v.types.values()].flatMap((t) => [...(t.props.get(s.property)?.values.keys() ?? [])]).filter((x) => /^[A-Z]/.test(x)); return { ask: { slot: "value", text: old.length ? `Now it says ${old.map((t) => readable(t[2])).join(", ")}. What should it say?` : `What is the ${readable(s.property)} of ${readable(s.thing)}?`, options: (s.property === "type" ? [...v.types.keys()] : [...new Set(vals)]).map((x) => o(readable(x), x)), free: true } } }
       const fact = factFrom(s.thing, s.property, s.value, [])
       if (old.length && !s.mode) return { ask: { slot: "mode", text: `Replace ${old.map((t) => readable(t[2])).join(", ")}, or keep it and add this one?`, options: [o("Replace it", "replace"), o("Keep both", "add")] } }
-      if (!s.save) return { ask: { slot: "save", text: `I understood: ${factAce(fact)} I will ${s.mode === "replace" ? "write that in place of the old fact" : "add that sentence"}. Save it?`, options: [o("Save", "yes"), o("Cancel", "no")] } }
-      return { say: [], action: { do: "save", fact, replaces: s.mode === "replace" ? [...new Set(old.flatMap((t) => t[3]))].map((i) => ctx.project.sentences[i]!.text).filter((t) => t.includes(` ${s.property} of `)) : [] } }
+      if (!s.save) return { ask: { slot: "save", text: `${plain(factAce(fact))} ${s.mode === "replace" ? "Shall I save that in place of the old fact?" : "Shall I save that?"}`, options: [o("Yes, save it", "yes"), o("No", "no")] } }
+      return { say: [], action: { do: "save", facts: [fact], replaces: s.mode === "replace" ? [...new Set(old.flatMap((t) => t[3]))].map((i) => ctx.project.sentences[i]!.text).filter((t) => t.includes(` ${s.property} of `)) : [] } }
+    }
+    case "tell": {
+      const facts = s.facts as ReadonlyArray<Fact>, against = s.against as ReadonlyArray<Fact>
+      if (!s.save) return { ask: { slot: "save", say: ["This is what I would save:", ...listed(facts)], text: against.length ? `Until now the files said: ${against.map((f) => plain(factAce(f))).join(" ")} Shall I replace that?` : "Shall I save it?", options: [o(against.length ? "Yes, replace it" : "Yes, save it", "yes"), ...(against.length ? [o("Keep both", "both")] : []), o("No", "no"), ...(s.asked ? [o("It was a question", "question")] : [])] } }
+      return { say: [], action: { do: "save", facts, replaces: s.save === "yes" ? against.map(factAce) : [] } }
+    }
+    case "find":
+      if (!s.text) return { ask: { slot: "text", text: "What should I look for?", options: [], free: true } }
+      return { say: [], action: { do: "search", text: s.text } }
+    case "open": return { say: [], action: s.panel ? { do: "panel", panel: s.panel } : { do: "file", src: s.src, tag: false } }
+    case "tag": {
+      if (!s.src) { const docs = ctx.docs ?? []; if (docs.length === 1) return { say: [], action: { do: "file", src: { doc: docs[0]!.id, page: 0, words: [] }, tag: true } }; return { ask: { slot: "src", text: docs.length ? "In which file?" : "There are no files yet. Add one first.", options: docs.map((d) => o(d.name, { doc: d.id, page: 0, words: [] })) } } }
+      return { say: [], action: { do: "file", src: s.src, tag: true } }
+    }
+    case "group": {
+      if (!s.by) return { ask: { slot: "by", text: "What should I group, and by what?", options: mainTypes(v).flatMap((t) => groupable(v, t.name).map((p) => o(`${cap(readable(plural(t.name)))} by ${readable(p)}`, { find: t.name, by: p }))) } }
+      const q: Query = withStanding({ find: s.by.find, want: s.want ?? "count", ...(s.of ? { of: s.of } : {}), where: all(...(s.rules ?? [])) }, ctx)
+      return { say: [...(s.notes ?? []), `Here are the ${readable(plural(q.find))} by ${readable(s.by.by)}.`], action: { do: "group", query: q, by: s.by.by } }
+    }
+    case "rule": {
+      const find = s.find?.find as string | undefined, rules: ReadonlyArray<Rule> = s.rules ?? []
+      if (!find) return { ask: { slot: "find", say: s.when ? [`I couldn't tell which records "${s.when}" means, so please help me pick them.`] : ["A rule says something about every record that matches."], text: "Which records is the rule about?", options: mainTypes(v).map((t) => o(cap(readable(plural(t.name))), { find: t.name }, `${t.things.size}`)) } }
+      if (!s.ready) { const have = new Set(rules.map((r) => r.field + JSON.stringify(r.value))), list = filters(v, find).filter((x) => { const r = x.value as Rule; return !have.has(r.field + JSON.stringify(r.value)) && r.operator !== "between" }); return { ask: { slot: "filter", text: rules.length ? "Anything else they must match?" : `Which ${readable(plural(find))}? Pick what they have in common, or type part of it.`, options: [...(rules.length ? [o("No, that is all", NONE)] : []), ...list] } } }
+      if (!s.then) return { ask: { slot: "then", text: `What are these ${readable(plural(find))}? Pick a word, or type your own.`, options: [...(v.types.get(find)?.qualities.keys() ?? [])].map((q) => o(readable(q), q)), free: true } }
+      const r = ruleAce(find, rules, s.then, v)
+      return "cannot" in r ? { say: [`I can't keep a rule that depends on "${r.cannot}" yet. Rules can use names, numbers over or under a figure, what something is, and what is missing.`], action: { do: "nothing" } } : { say: [], action: { do: "rule", text: r.text, type: find, then: s.then } }
     }
   }
+}
+
+/** Fields that split the records into a readable number of groups. */
+export const groupable = (v: Vocab, type: string) => [...(v.types.get(type)?.props.values() ?? [])].filter((p) => p.kind === "date" || p.kind === "name" && p.values.size > 1 && p.values.size < (v.types.get(type)!.things.size) * 0.9).sort((a, b) => b.things - a.things).map((p) => p.name)
+/** Counts, and a total when asked, for each value of one field. */
+export const grouped = (q: Query, by: string, things: ReadonlyArray<string>, v: Vocab): { readonly head: ReadonlyArray<string>; readonly rows: ReadonlyArray<ReadonlyArray<string>> } => {
+  const t = v.types.get(q.find)!, p = t.props.get(by), of = q.of ? t.props.get(q.of) : undefined, unit = of ? mainUnit(of) : "", out = new Map<string, { n: number; sum: number }>()
+  for (const x of things) {
+    const facts = v.byThing.get(x) ?? [], keys = new Set(facts.filter((f) => f[1] === by).map((f) => p?.kind === "date" ? f[2].slice(1, 5) : readable(f[2]))), m = amount(facts.find((f) => f[1] === q.of)?.[2] ?? ""), n = m ? convert(m.n, m.u, unit) ?? 0 : 0
+    for (const k of keys.size ? keys : ["Not known"]) { const had = out.get(k) ?? { n: 0, sum: 0 }; out.set(k, { n: had.n + 1, sum: had.sum + n }) }
+  }
+  const last = (k: string) => Number(k === "Not known"), list = [...out].sort(([a, x], [b, y]) => last(a) - last(b) || (p?.kind === "date" ? a.localeCompare(b) : (of ? y.sum - x.sum : y.n - x.n) || a.localeCompare(b)))
+  return { head: [cap(readable(by)), cap(readable(plural(q.find))), ...(of ? [`${q.want === "average" ? "Average" : "Total"} ${readable(q.of!)}`] : [])], rows: list.map(([k, x]) => [k, x.n.toLocaleString("en-IN"), ...(of ? [fmt(q.want === "average" ? x.sum / x.n : x.sum, unit)] : [])]) }
 }
 
 export type Heard =
@@ -148,14 +202,59 @@ export type Heard =
   | { readonly kind: "clarify"; readonly ask: string; readonly key: string; readonly options: ReadonlyArray<Option> }
   | { readonly kind: "none"; readonly why: string; readonly close: ReadonlyArray<Suggestion> }
 /** Reads typed text only as a way into one of the flows. */
-export const hear = (text: string, ctx: Context): Heard => {
+export const hear = (typed: string, ctx: Context, question = false): Heard => {
+  const { text, read } = tidy(typed, ctx.v), h = heard(typed.trim(), text, ctx, question)
+  return read.length && h.kind === "flow" && h.slots["ready"] ? { ...h, slots: { ...h.slots, notes: [`I read ${[...new Map(read)].map(([a, b]) => `"${a}" as "${b}"`).join(", ")}.`, ...(h.slots["notes"] ?? [])] } } : h
+}
+const heard = (typed: string, text: string, ctx: Context, question: boolean): Heard => {
   const low = text.trim().toLowerCase().replace(/[?.!]+$/, ""), { v } = ctx
   if (/^(help|menu|hi|hello|start|options|what can you do.*)$/.test(low)) return { kind: "menu" }
   const pick = menu.find((m) => m.label.toLowerCase() === low || m.id === low); if (pick) return { kind: "flow", flow: pick.id, slots: {} }
   if (/^(gaps?|doubts?|questions?|(show|list|find|any)( me)?( the| all)? (gaps|doubts|questions)|what('s| is) (missing|unclear|uncertain))/.test(low)) return { kind: "flow", flow: "gaps", slots: {} }
-  if (!v.types.size) return { kind: "none", why: "There are no facts yet. Add a file first.", close: [] }
+  const show = /^(?:open|show|see|go to|view)(?: me)?(?: (?:my|the|all|your))* (facts?|records|files?|documents|table|suggestions?|history|past chats|chats)$/.exec(low)
+  if (show) return { kind: "flow", flow: "open", slots: { panel: /^(fact|record)/.test(show[1]!) ? "facts" : /^(file|doc)/.test(show[1]!) ? "files" : show[1] === "table" ? "table" : /^sugg/.test(show[1]!) ? "suggested" : "history" } }
+  // Commands may be mistyped too, but a file's name stays as it was typed.
+  const verb = typed.replace(/^\S+/, text.trim().split(/\s+/)[0]!)
+  const fileOf = (s: string): Src | undefined => { const docs = ctx.docs ?? [], m = matcher(docs.map((d) => o(d.name, d.id)))(s.replace(/\b(the|my|file|document|picture|image)\b/gi, " ").trim(), 3), hit = m.exact ?? (m.close.length === 1 && !m.weak ? m.close[0] : undefined); return hit ? { doc: hit.value as string, page: 0, words: [] } : undefined }
+  const opened = /^(?:open|show|see|view)(?: me)?(?: the)? (.+?)(?:,? (?:on )?page (\d+))?$/i.exec(verb.replace(/[?.!]+$/, "")), file = opened && fileOf(opened[1]!)
+  if (file && opened) return { kind: "flow", flow: "open", slots: { src: { ...file, page: Math.min(Math.max(0, Number(opened[2] ?? 1) - 1), ctx.docs!.find((d) => d.id === file.doc)!.pages.length - 1) } } }
+  const tag = /^(?:tag|annotate|mark|highlight)(?:(?: something| a region| a part| part| an area| regions?| parts?)(?: (?:in|on|of|from))?| in| on)?(?:\s+(.+))?$/i.exec(verb)
+  if (tag && !/\b(as|to be)\b|=/.test(typed)) { const at = tag[1] ? /^(this|it|this (file|page|picture))$/i.test(tag[1]) ? ctx.here : fileOf(tag[1]) : ctx.here; if (at || !tag[1] || /\b(file|picture|region|document)\b/i.test(typed)) return { kind: "flow", flow: "tag", slots: at ? { src: at } : {} } }
+  const look4 = /^(?:please )?(?:(?:search|look)(?: (?:in|through|all|my|the|files?|documents?|sources?|everything|everywhere))*(?: for)?|where (?:does it say|is it written|do they say|is there|do(?:es)? (?:the|my) (?:files?|documents?) (?:say|mention))(?: about| that)?|(?:which|what) (?:files?|documents?|pages?) (?:says?|mentions?|has|have|talks? about|contains?|is about)|find (?:in|through)(?: (?:my|the|all))* (?:files?|documents?)(?: for)?)\s+(.+)$/i.exec(text.trim().replace(/[?.!]+$/, ""))
+  if (look4 && !/^up\b/i.test(look4[1]!)) return { kind: "flow", flow: "find", slots: { text: look4[1]!.replace(/^(?:anything|something|stuff)(?: (?:about|on|like))? /i, "") } }
+  if (!v.types.size) return { kind: "none", why: "I have no facts yet. Add a file first, and then ask me again.", close: [] }
   const all_ = things(v), thingOf = (s: string) => { const m = matcher(all_)(s.replace(/\b(the|record|details?|number|no)\b/gi, " ").trim(), 4); return m.exact ?? (m.close.length === 1 && !m.weak ? m.close[0] : undefined) }, fresh = (s: string) => { const m = matcher(all_)(s, 4); return m.weak || !m.close.length ? { thing: properName(s) } : {} }
-  const ed = /^(?:please )?(?:(add|set|change|fix|correct|update|edit)\s+)?(?:the )?(.+?) of (.+?) (?:is|to|as|=|should be) (.+)$/i.exec(text.trim().replace(/[.!]+$/, ""))
+  const of1 = /^(?:what|who|when|where|whats|which)(?: is| are| was| were)? (?:the )?(.+?) (?:of|for|in) (.+)$/.exec(low), ofThing = of1 && thingOf(of1[2]!)
+  if (of1 && ofThing) {
+    const name = singular(of1[1]!.trim()).replace(/ /g, "-"), got = (v.byThing.get(ofThing.value as string) ?? []).filter((t) => t[1] === name || t[1].endsWith(`-${name}`))
+    if (got.length) return { kind: "flow", flow: "lookup", slots: { thing: ofThing.value, notes: [`The ${readable(got[0]![1])} of ${ofThing.label} is ${[...new Set(got.map((t) => shown(t[2])))].join(", ")}.`] } }
+  }
+  if (/^(is|was|are|were|has|did) /.test(low)) { const ws = low.split(/\s+/).slice(1); for (let i = ws.length - 1; i > 0; i--) {
+    const neg = ws[i] === "not", th = thingOf(ws.slice(0, i).join(" ")), w = ws.slice(neg ? i + 1 : i).filter((x) => !/^(an?|the|been)$/.test(x)).join("-"), own = th && (v.byThing.get(th.value as string) ?? []); if (!own || !w) continue
+    if (![...v.types.values()].some((t) => t.name === w || t.qualities.has(w))) break
+    const yes = own.some((t) => /^(type|quality)$/.test(t[1]) && t[2] === w)
+    return { kind: "flow", flow: "lookup", slots: { thing: th.value, notes: [yes ? `Yes, ${th.label} is ${v.types.has(w) ? "a " : ""}${readable(w)}.` : `No. Nothing I have says that ${th.label} is ${v.types.has(w) ? "a " : ""}${readable(w)}.`] } }
+  } }
+  if (!question) {
+    const said = ruleSaid(text), firm = said && /^(if|when|whenever|every|any|all|each|(add |make |new |save )?(a |the |this )?rule)\b|\b(means?|counts? as|considered|treated as)\b/i.test(text.trim())
+    const t = told(typed, v, thingOf, ctx.here && (() => { const d = ctx.docs?.find((x) => x.id === ctx.here!.doc); return d && { thing: fileThing(d.name), src: ctx.here! } })(), (s) => { const f = fileOf(s), d = f && ctx.docs!.find((x) => x.id === f.doc); return f && d ? { thing: fileThing(d.name), src: f } : undefined })
+    if (said && (firm || !t)) {
+      const when = said.when.replace(/\b(?:(?:does|do|did|has|have) not|cannot)(?: (?:have|got))?(?: an?| any)?\b/gi, "no"), r = interpret(when, v, ctx.project.phrases, ctx.project.alias, ctx.memory)
+      const rules = r.kind === "query" && !r.skipped.length ? r.query.where.rules : r.kind === "filter" ? r.rules : [], flat = rules.filter((x): x is Rule => !isGroup(x)), fits = r.kind === "query" ? [r.query.via ?? r.query.find] : mainTypes(v).filter((x) => flat.every((q) => q.field === "quality" ? x.qualities.size : x.props.has(q.field))).map((x) => x.name)
+      const word = v.types.has(said.then) ? `a ${said.then}` : said.then
+      if (flat.length && flat.length === rules.length && fits.length) return { kind: "flow", flow: "rule", slots: { then: word, rules: flat, ready: true, ...(fits.length === 1 ? { find: { find: fits[0] } } : {}) } }
+      if (firm) return { kind: "flow", flow: "rule", slots: { then: word, when: said.when } }
+    }
+    const clean = t?.loose && interpret(text, v, ctx.project.phrases, ctx.project.alias, ctx.memory)
+    if (t && !(clean && clean.kind === "query" && !clean.skipped.length)) return { kind: "flow", flow: "tell", slots: { ...t, asked: true } }
+  }
+  const per = /^(?:(?:show|list|count|group|split|sort|give me|how many)\s+)?(.+?)\s+(?:are there\s+)?(?:grouped by|group by|split by|by|per|for each|in each|for every)\s+(?:the\s+|each\s+)?([a-z][a-z -]*)$/.exec(low)
+  if (per) {
+    const r = interpret(per[1]!, v, ctx.project.phrases, ctx.project.alias, ctx.memory), q = r.kind === "query" && !r.skipped.length ? r.query : undefined, base = q && (q.via ?? q.find), t = base ? v.types.get(base) : undefined, want = singular(per[2]!.trim()).replace(/ /g, "-")
+    const p = t && ([...t.props.values()].find((x) => x.name === want) ?? (/^(year|date|month)$/.test(want) ? [...t.props.values()].find((x) => x.kind === "date") : undefined) ?? [...t.props.values()].find((x) => x.name.endsWith(`-${want}`) && x.kind !== "num"))
+    if (q && base && p && p.kind !== "num") return { kind: "flow", flow: "group", slots: { by: { find: base, by: p.name }, rules: q.where.rules, ...(q.of ? { of: q.of, want: q.want } : {}) } }
+  }
+  const ed = /^(?:please )?(?:(add|set|change|fix|correct|update|edit)\s+)?(?:the )?(.+?) of (.+?) (?:is|to|as|=|should be) (.+)$/i.exec(typed.trim().replace(/[.!]+$/, ""))
   if (ed && !/^(what|which|who|how|where|when)\b/.test(low)) { const th = thingOf(ed[3]!); return { kind: "flow", flow: "edit", slots: { property: ed[2]!.toLowerCase().replace(/ /g, "-"), value: ed[4]!, ...(th ? { thing: th.value } : fresh(ed[3]!)) } } }
   if (/^(add|edit|fix|correct|change|update)\b/.test(low)) { const th = thingOf(low.replace(/^(add|edit|fix|correct|change|update)\s*(a |the )?(fact)?( about| for| to| of)?/, "")); return { kind: "flow", flow: "edit", slots: th ? { thing: th.value } : {} } }
   const cmp = /^compare\b\s*(.*)$/.exec(low) ?? (/\b(vs|versus)\b/.test(low) ? [low, low] : null)
@@ -171,25 +270,26 @@ export const hear = (text: string, ctx: Context): Heard => {
     if (f.length) return { kind: "flow", flow: "compare", slots: { a: f[0]!.a, b: f[0]!.b, fields: f.map((x) => o(x.label, x.field)) } }
     return { kind: "flow", flow: "compare", slots: {} }
   }
-  const look = /^(?:look ?up|show|open|about|what is|who is|tell me about|find)?\s*(.+)$/.exec(low)![1]!, m = matcher(all_)(look)
+  const look = /^(?:(?:look ?up|show|open|about|what is|who is|tell me about|find|give|get)\s+)?(?:me\s+)?(?:the\s+|details (?:of|about|for)\s+)*(.+)$/.exec(low)![1]!, m = matcher(all_)(look)
   if (m.exact) return { kind: "flow", flow: "lookup", slots: { thing: m.exact.value } }
   if (m.close.length === 1 && !m.weak && /^look ?up\b/.test(low)) return { kind: "flow", flow: "lookup", slots: { thing: m.close[0]!.value } }
-  if (/^(look ?up|open|tell me about|who is)\b/.test(low)) return m.close.length ? { kind: "clarify", ask: "Which one do you mean?", key: "lookup", options: m.close } : { kind: "none", why: `I found nothing called "${look}".`, close: ctx.suggest(look, 3) }
+  if (/^(look ?up|open|tell me about|who is)\b/.test(low)) return m.close.length ? { kind: "clarify", ask: "Which one do you mean?", key: "lookup", options: m.close } : { kind: "none", why: `I couldn't find anything called "${look}".`, close: ctx.suggest(look, 3) }
   const r = interpret(text, v, ctx.project.phrases, ctx.project.alias, ctx.memory)
   if (r.kind === "filter") return { kind: "keep", rules: r.rules }
   if (r.kind === "clarify") return { kind: "clarify", ask: r.ask, key: r.choices[0]?.key ?? "", options: r.choices.map((c) => o(c.label, c.value)) }
   if (r.kind === "unknown") return { kind: "none", why: r.why, close: ctx.suggest(text, 3) }
-  const q = r.query, notes = [...r.notes, ...(r.skipped.length ? [`I did not use these words: ${r.skipped.join(", ")}.`] : [])]
+  const q = r.query, notes = [...r.notes, ...(r.skipped.length ? [`I left out ${r.skipped.map((x) => `"${x}"`).join(", ")}, because I don't know what it means here.`] : [])]
   if (r.skipped.length) {
     const names = new Set([...v.types.values()].flatMap((t) => [...t.props.values()].filter((p) => p.kind === "name").flatMap((p) => [...p.values.keys()])).filter((x) => !/\d/.test(x)))
     const said = r.skipped.join(" "), near = matcher([...names].map((x) => o(readable(x), x)))(said, 5).close
-    if (near.length && said.length > 3) return { kind: "clarify", ask: `I don't know "${said}". Did you mean one of these?`, key: "name:" + core(said), options: near }
+    if (near.length && said.length > 3) return { kind: "clarify", ask: `I don't know "${said}" as a name. Did you mean one of these?`, key: "name:" + core(said), options: near }
   }
   // A total that ignores part of the question would mislead, so stop instead.
-  if (r.skipped.length && !q.where.rules.length) return { kind: "none", why: `I don't know "${r.skipped.join(" ")}" from these files, so I won't guess.`, close: ctx.suggest(text, 3) }
+  if (r.skipped.length && (!q.where.rules.length || r.skipped.some((x) => /\d/.test(x)))) return { kind: "none", why: `I don't have "${r.skipped.join(" ")}" among the facts, so I can't work that out exactly.`, close: ctx.suggest(text, 3) }
   const base = { find: q.find, ...(q.via ? { via: q.via } : {}) }, slots = { rules: q.where.rules, notes, ready: true, find: base }
   return q.want === "count" || q.want === "list" ? { kind: "flow", flow: q.want, slots } : { kind: "flow", flow: "total", slots: { ...slots, want: q.want, of: { of: q.of, find: q.via ?? q.find } } }
 }
+export const fileThing = (name: string) => properName(name.replace(/\.\w+$/, ""))
 /** Puts one choice into a flow. */
 export const fill = (s: Slots, slot: string, value: any): Slots =>
   slot === "filter" ? (value === NONE ? { ...s, ready: true } : { ...s, rules: [...(s.rules ?? []), value] }) : { ...s, [slot]: value }

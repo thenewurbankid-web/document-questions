@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { readable } from "../core/ace.ts"
 import { factFrom } from "../core/project.ts"
 import { fromReading } from "../core/reading.ts"
@@ -7,22 +7,29 @@ import { desk, useDesk } from "../desk.ts"
 import { type PictureModel, pdfjs } from "../services.ts"
 import { Actions, askAbout, crop, readPart, TagForm, WithAI } from "./Tag.tsx"
 import { Picture } from "./Picture.tsx"
+import { Said } from "./Said.tsx"
 import { SuggestionCard } from "./Suggested.tsx"
 
 export const Names = () => { const { ctx: { v } } = useDesk(); const props = useMemo(() => [...new Set([...v.types.values()].flatMap((t) => [...t.props.keys()]))], [v]), things = useMemo(() => [...v.byThing.keys()].slice(0, 1500), [v]); return <><datalist id="props">{props.map((p) => <option key={p} value={readable(p)} />)}</datalist><datalist id="things">{things.map((t) => <option key={t} value={readable(t)} />)}</datalist><datalist id="types">{[...v.types.keys()].map((p) => <option key={p} value={readable(p)} />)}</datalist></> }
 
-export const Back = () => { const { back } = useDesk(); return <button onClick={() => desk.show(back)}>‹ Back</button> }
+/** Where a file is shown: on its own page, or inside the chat. */
+export type At = Src & { readonly tag?: boolean }
+const Place = createContext<{ readonly at: At; readonly go: (page: number) => void } | undefined>(undefined)
+export const useAt = () => { const { open } = useDesk(), p = useContext(Place); return { at: p?.at ?? open, inline: !!p, go: p?.go } }
+export const InlineFile = ({ src }: { src: At }) => { const [at, setAt] = useState(src); return <Place.Provider value={{ at, go: (page) => setAt({ doc: at.doc, page, words: [], ...(at.tag ? { tag: true } : {}) }) }}><div className="inline"><FileView /></div></Place.Provider> }
+
+export const Back = () => { const { back } = useDesk(), { inline } = useAt(); return inline ? null : <button onClick={() => desk.show(back)}>‹ Back</button> }
 export const FileView = () => {
-  const { docs, open, project } = useDesk(), doc = docs.find((d) => d.id === open?.doc)
+  const { docs, project } = useDesk(), { at: open, go } = useAt(), doc = docs.find((d) => d.id === open?.doc)
   if (!doc) return <p className="empty">Pick a file under Files.</p>
   if (doc.kind === "image") return <Picture key={doc.id} doc={doc} />
-  return <Reader key={doc.id + open!.page} doc={doc} pageNo={Math.min(open!.page, doc.pages.length - 1)} hot={open!.words} shape={open!.shape} sentences={project.sentences} />
+  return <Reader key={doc.id + open!.page} doc={doc} pageNo={Math.min(open!.page, doc.pages.length - 1)} hot={open!.words} shape={open!.shape} tagging={!!open!.tag} go={go ?? ((n) => desk.openDoc(doc.id, n))} sentences={project.sentences} />
 }
 const none: Drawing = { marks: [] }
 const boxPoints = (x0: number, y0: number, x1: number, y1: number): Mark["points"] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 const bounds = (p: Mark["points"]) => { const a = p.map((q) => q[0]), b = p.map((q) => q[1]), x = Math.min(...a), y = Math.min(...b); return { x, y, w: Math.max(...a) - x, h: Math.max(...b) - y } }
-const Reader = ({ doc, pageNo, hot, shape, sentences }: { shape: string | undefined; doc: Doc; pageNo: number; hot: ReadonlyArray<number>; sentences: ReadonlyArray<Sentence> }) => {
-  const { project, suggested, edits } = useDesk(), drawing = edits.drawings[doc.id] ?? none, [tag, setTag] = useState<Mark | undefined>(drawing.marks.find((m) => m.id === shape)), [mode, setMode] = useState<"menu" | "read" | "tag">("menu"), [msg, setMsg] = useState(""), [found, setFound] = useState(0), page = doc.pages[pageNo]!, cover = project.cover.get(doc.id), [sel, setSel] = useState<ReadonlySet<number>>(new Set(hot)), body = useRef<HTMLDivElement>(null), start = useRef<[number, number]>(undefined), [zoom, setZoom] = useState(hot.length && matchMedia("(max-width: 900px)").matches ? 1.9 : 1), [drag, setDrag] = useState<[number, number, number, number]>()
+const Reader = ({ doc, pageNo, hot, shape, sentences, tagging, go }: { tagging: boolean; go: (page: number) => void; shape: string | undefined; doc: Doc; pageNo: number; hot: ReadonlyArray<number>; sentences: ReadonlyArray<Sentence> }) => {
+  const { project, suggested, edits } = useDesk(), drawing = edits.drawings[doc.id] ?? none, [tag, setTag] = useState<Mark | undefined>(drawing.marks.find((m) => m.id === shape)), [mode, setMode] = useState<"menu" | "read" | "tag">(tagging ? "tag" : "menu"), [msg, setMsg] = useState(""), [found, setFound] = useState(0), page = doc.pages[pageNo]!, cover = project.cover.get(doc.id), [sel, setSel] = useState<ReadonlySet<number>>(new Set(hot)), body = useRef<HTMLDivElement>(null), start = useRef<[number, number]>(undefined), [zoom, setZoom] = useState(hot.length && matchMedia("(max-width: 900px)").matches ? 1.9 : 1), [drag, setDrag] = useState<[number, number, number, number]>()
   useEffect(() => { const m = drawing.marks.find((x) => x.id === shape); if (m) setTag(m) }, [shape])
   const save = (marks: ReadonlyArray<Mark>) => void desk.draw(doc.id, { ...drawing, marks }), blankTag = (points: Mark["points"], words: ReadonlyArray<number>): Mark => ({ id: crypto.randomUUID(), points, name: "", kind: "", facts: [], page: pageNo, words: [...words].sort((a, b) => a - b) })
   const tagWords = (ws: ReadonlySet<number>) => { if (!ws.size) return; const b = [...ws].map((i) => page.words[i]!); setTag(blankTag(page.layout === "fixed" ? boxPoints(Math.min(...b.map((w) => w.x)), Math.min(...b.map((w) => w.y)), Math.max(...b.map((w) => w.x + w.w)), Math.max(...b.map((w) => w.y + w.h))) : [], [...ws])) }
@@ -33,7 +40,7 @@ const Reader = ({ doc, pageNo, hot, shape, sentences }: { shape: string | undefi
   }
   const to = (x: typeof mode) => { setMode(x); setTag(undefined); setSel(new Set()); setMsg(""); setFound(0) }
   const used = cover?.used[pageNo], ignored = cover?.ignored[pageNo], hotSet = useMemo(() => new Set(hot), [hot])
-  useEffect(() => { setSel(new Set(hot)); setTimeout(() => body.current?.querySelector(".hot")?.scrollIntoView({ block: "center", inline: "center" }), 60) }, [hot])
+  useEffect(() => { setSel(new Set(hot)); setTimeout(() => (() => { const b = body.current, h = b?.querySelector(".hot"); if (b && h) { const x = h.getBoundingClientRect(), y = b.getBoundingClientRect(); b.scrollBy(x.left - y.left - y.width / 2, x.top - y.top - y.height / 2) } })(), 60) }, [hot])
   const hints = useMemo(() => new Set(suggested.filter((s) => s.doc === doc.id && s.src.page === pageNo).flatMap((s) => s.src.words)), [suggested])
   const cls = (i: number) => `${doc.kind === "ace" || used?.has(i) ? "used" : ignored?.has(i) ? "skip" : "open"}${hotSet.has(i) ? " hot" : ""}${sel.has(i) ? " sel" : ""}${hints.has(i) ? " hint" : ""}`
   const openPages = doc.pages.map((p, n) => p.words.filter((_, i) => !cover?.used[n]?.has(i) && !cover?.ignored[n]?.has(i)).length)
@@ -41,7 +48,7 @@ const Reader = ({ doc, pageNo, hot, shape, sentences }: { shape: string | undefi
   const fixed = page.layout === "fixed", at = (e: React.PointerEvent) => { const r = e.currentTarget.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * page.w, (e.clientY - r.top) / r.height * page.h] as [number, number] }
   const word = (i: number) => <span key={i} data-i={i} className={`w ${cls(i)}`} onClick={() => setSel(new Set([i]))}>{page.words[i]!.t}</span>
   return <div className="file"><div className="row head"><Back /><b title={`Read with ${doc.how}`}>{doc.name}</b>
-    {doc.pages.length > 1 && <><button disabled={!pageNo} onClick={() => desk.openDoc(doc.id, pageNo - 1)}>Previous</button><select aria-label="Page" value={pageNo} onChange={(e) => desk.openDoc(doc.id, Number(e.target.value))}>{doc.pages.map((_, i) => <option key={i} value={i}>Page {i + 1}{openPages[i] && doc.kind !== "ace" ? `, ${openPages[i]} words not used` : ""}</option>)}</select><button disabled={pageNo === doc.pages.length - 1} onClick={() => desk.openDoc(doc.id, pageNo + 1)}>Next</button></>}
+    {doc.pages.length > 1 && <><button disabled={!pageNo} onClick={() => go(pageNo - 1)}>Previous</button><select aria-label="Page" value={pageNo} onChange={(e) => go(Number(e.target.value))}>{doc.pages.map((_, i) => <option key={i} value={i}>Page {i + 1}{openPages[i] && doc.kind !== "ace" ? `, ${openPages[i]} words not used` : ""}</option>)}</select><button disabled={pageNo === doc.pages.length - 1} onClick={() => go(pageNo + 1)}>Next</button></>}
     {fixed && <button aria-pressed={zoom > 1} onClick={() => setZoom(zoom > 1 ? 1 : 1.9)}>Zoom</button>}<span className="legend"><i className="used" />became facts <i className="skip" />headings and labels <i className="open" />not used {hints.size > 0 && <><i className="open hint" />fact suggested</>}</span></div>
     <div className="split"><div className="page" ref={body}>
       {fixed ? <div className={`sheet${mode === "tag" ? " tagging" : ""}`} style={{ aspectRatio: `${page.w} / ${page.h}`, width: `${zoom * 100}%` }} onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); start.current = at(e) }} onPointerMove={(e) => { if (start.current) setDrag([...start.current, ...at(e)]) }} onPointerCancel={() => { start.current = undefined; setDrag(undefined) }} onPointerUp={(e) => { const a = start.current; start.current = undefined; setDrag(undefined); if (!a) return; const b = at(e), tap = e.pointerType === "touch", x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]), y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]); if (mode === "tag") { const hit = drawing.marks.find((m) => (m.page ?? 0) === pageNo && m.points.length && (({ x, y, w, h }) => b[0] >= x && b[0] <= x + w && b[1] >= y && b[1] <= y + h)(bounds(m.points))); if (x1 - x0 < 6 || y1 - y0 < 6) { if (hit) setTag(hit) } else setTag(blankTag(boxPoints(x0, y0, x1, y1), page.words.flatMap((w, i) => w.x + w.w / 2 < x1 && w.x + w.w / 2 > x0 && w.y + w.h / 2 < y1 && w.y + w.h / 2 > y0 ? [i] : []))); return }
@@ -69,7 +76,7 @@ const Selection = ({ doc, page, sel, sentences, clear }: { doc: Doc; page: numbe
   const from = useMemo(() => sel.size ? sentences.filter((s) => s.src.some((x) => x.doc === doc.id && x.page === page && x.words.some((w) => sel.has(w)))) : [], [sel, sentences])
   const about = from.map((s) => /^(\S+) is an? [\w-]+\.$/.exec(s.text)?.[1] ?? / of (\S+?)(?: is .*)?\.$/.exec(s.text)?.[1]).find(Boolean)
   return <div><p className="quote">{text.slice(0, 400)}</p>
-    {from.length > 0 && <><h3>Facts from these words</h3><ul className="ace">{from.slice(0, 30).map((s) => <li key={s.text}><code>{s.text}</code><button className="link" onClick={() => void desk.removeText(s.text)}>Remove</button></li>)}</ul></>}
+    {from.length > 0 && <><h3>Facts from these words</h3><ul className="ace">{from.slice(0, 30).map((s) => <li key={s.text}><Said text={s.text} /><button className="link" onClick={() => void desk.removeText(s.text)}>Remove</button></li>)}</ul></>}
     {near.map((s) => <SuggestionCard key={s.id} s={s} />)}
     <h3>Add a fact from them</h3><FactForm key={text} thing={about ? readable(about) : ""} value={text} src={src} />
     <button onClick={() => { void desk.edit((e) => ({ ...e, ignored: [...e.ignored, src] })); clear() }}>Not needed</button></div>

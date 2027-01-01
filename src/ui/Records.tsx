@@ -1,14 +1,16 @@
 import { useMemo, useState } from "react"
 import { plural, readable } from "../core/ace.ts"
-import { amount, fmt, type TypeInfo } from "../core/query.ts"
+import type { TypeInfo } from "../core/query.ts"
 import { mainTypes } from "../core/suggest.ts"
 import type { By, Sentence, Triple } from "../core/types.ts"
 import { desk, useDesk } from "../desk.ts"
+import { value } from "../core/english.ts"
 import { FactForm } from "./FileView.tsx"
+import { Said, Strict } from "./Said.tsx"
 
 export const howMade: Record<By, string> = { layout: "read from the file", model: "read by AI, accepted by you", you: "added by you", file: "from an ACE file" }
 const how = (s: Sentence) => s.by === "file" && !s.src.length ? "worked out from a rule" : howMade[s.by]
-const show = (x: string) => { const m = amount(x); return m ? fmt(m.n, m.u) : readable(x) }
+const show = value
 const title = (s: string) => s[0]!.toUpperCase() + s.slice(1)
 
 const Card = ({ thing, facts, sentences, names }: { thing: string; facts: ReadonlyArray<Triple>; sentences: ReadonlyArray<Sentence>; names: ReadonlyMap<string, string> }) => {
@@ -19,7 +21,7 @@ const Card = ({ thing, facts, sentences, names }: { thing: string; facts: Readon
   return <li className="record"><b>{readable(thing)}</b><span className="dim">{[...kinds, ...is].map(readable).join(", ")}</span>
     <dl>{[...props].slice(0, every ? undefined : 8).map(([p, values]) => <div key={p}><dt>{title(readable(p))}</dt><dd>{[...values].map(([v, f], i) => { const s = f[3].flatMap((k) => sentences[k]?.src ?? [])[0]; return <span key={v}>{i > 0 && ", "}{s ? <button className="link" title="Show where this is in the file" onClick={() => desk.openSrc(s)}>{show(v)}</button> : show(v)}</span> })}</dd></div>)}</dl>{props.size > 8 && !every && <button className="link" onClick={() => setEvery(true)}>{props.size - 8} more</button>}
     <p className="dim">{title(made.join("; ") || "worked out from a rule")}{files.length > 0 && <> in {files.slice(0, 3).map((s, i) => <span key={s.doc}>{i > 0 && ", "}<button className="link" onClick={() => desk.openSrc(s)}>{names.get(s.doc) ?? "a file"}</button></span>)}{files.length > 3 && ` and ${files.length - 3} more`}</>}</p>
-    <details><summary>Change or see the sentences</summary><ul className="ace">{mine.map((s) => <li key={s.text}><code>{s.text}</code><button className="link" onClick={() => void desk.removeText(s.text)}>Remove</button></li>)}</ul>
+    <details><summary>Change or see the sentences</summary><Strict /><ul className="ace">{mine.map((s) => <li key={s.text}><Said text={s.text} /><button className="link" onClick={() => void desk.removeText(s.text)}>Remove</button></li>)}</ul>
       {adding ? <FactForm thing={readable(thing)} value="" /> : <button onClick={() => setAdding(true)}>Add a fact</button>}</details></li>
 }
 

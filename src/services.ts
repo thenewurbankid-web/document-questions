@@ -8,7 +8,7 @@ import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url"
 import readSheets from "read-excel-file/browser"
 import { createWorker, type Worker as Ocr } from "tesseract.js"
 import { type Edits } from "./core/project.ts"
-import type { AskResult, Rule } from "./core/query.ts"
+import type { AskResult, Query, Rule } from "./core/query.ts"
 import type { Turn } from "./core/rewrite.ts"
 import { flow, grid } from "./core/text.ts"
 import type { Shape } from "./core/shapes.ts"
@@ -154,6 +154,12 @@ export class Files extends Context.Service<Files, {
 }
 
 export interface Saved { readonly docs: ReadonlyArray<Doc>; readonly guides: ReadonlyArray<Guide>; readonly edits: Edits; readonly memory: Record<string, string>; readonly standing: ReadonlyArray<Rule> }
+/** Earlier chats, with enough of their words to search them, and earlier searches. */
+export interface PastChat { readonly id: string; readonly title: string; readonly at: number; readonly text: string }
+/** A search without a query looked through the words of the files. */
+export interface PastSearch { readonly text: string; readonly query?: Query; readonly at: number }
+export interface Past { readonly chats: ReadonlyArray<PastChat>; readonly searches: ReadonlyArray<PastSearch> }
+export const noPast: Past = { chats: [], searches: [] }
 /** Everything stays in this browser's own storage. */
 export class Store extends Context.Service<Store, {
   readonly load: Effect.Effect<Saved | undefined>
@@ -161,12 +167,19 @@ export class Store extends Context.Service<Store, {
   readonly blob: (id: string) => Effect.Effect<Blob | undefined>
   readonly keep: (id: string, b: Blob) => Effect.Effect<void>
   readonly drop: (id: string) => Effect.Effect<void>
+  readonly past: Effect.Effect<Past>
+  readonly keepPast: (p: Past) => Effect.Effect<void>
+  readonly chat: (id: string) => Effect.Effect<unknown>
+  readonly keepChat: (id: string, log: unknown) => Effect.Effect<void>
+  readonly dropChat: (id: string) => Effect.Effect<void>
 }>()("app/Store") {
   // Private windows can refuse storage. The tool still works then, it just forgets.
   static readonly layer = Layer.succeed(Store, (() => { const quiet = <A>(f: () => Promise<A>, or: A) => Effect.promise(() => f().catch(() => or)); return {
     load: quiet(() => get<Saved>("project"), undefined), save: (s: Saved) => quiet(() => set("project", s), undefined),
     blob: (id: string) => quiet(() => get<Blob>("blob:" + id), undefined), // Asks the browser not to clear these files when the device runs low on space.
-    keep: (id: string, b: Blob) => quiet(async () => { await set("blob:" + id, b); void navigator.storage?.persist?.().catch(() => false) }, undefined), drop: (id: string) => quiet(() => del("blob:" + id), undefined)
+    keep: (id: string, b: Blob) => quiet(async () => { await set("blob:" + id, b); void navigator.storage?.persist?.().catch(() => false) }, undefined), drop: (id: string) => quiet(() => del("blob:" + id), undefined),
+    past: quiet(async () => (await get<Past>("past")) ?? noPast, noPast), keepPast: (p: Past) => quiet(() => set("past", p), undefined),
+    chat: (id: string) => quiet<unknown>(() => get("chat:" + id), undefined), keepChat: (id: string, log: unknown) => quiet(() => set("chat:" + id, log), undefined), dropChat: (id: string) => quiet(() => del("chat:" + id), undefined)
   } })())
 }
 /** Optional models that read pictures. Sizes are what gets downloaded, once. */

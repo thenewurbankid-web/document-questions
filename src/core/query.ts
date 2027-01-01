@@ -1,5 +1,6 @@
 import { Effect } from "effect"
 import { plural, readable } from "./ace.ts"
+import { say } from "./english.ts"
 import { distance } from "./names.ts"
 import type { Triple } from "./types.ts"
 
@@ -78,39 +79,24 @@ const test = (r: Rule, kind: Kind | undefined, vals: ReadonlyArray<string>, unit
   }
   return true
 }
-const opWords: Record<string, string> = { "=": "is", "!=": "is not", other: "is not only", contains: "contains", ">": "is more than", "<": "is less than", ">=": "is at least", "<=": "is at most", between: "is between" }
-export const say = (r: Rule | Group): string => {
-  if (isGroup(r)) { const s = r.rules.map(say).filter(Boolean).join(r.combinator === "or" ? " or " : ", "); return r.not ? `not (${s})` : r.rules.length > 1 && r.combinator === "or" ? `(${s})` : s }
-  const f = readable(r.field)
-  if (r.operator !== "has" && r.operator !== "lacks" && (r.value === "" || r.value === undefined || r.value === null || r.operator === "~")) return ""
-  if (r.field === "quality") return r.operator === "=" ? `that are ${r.value}` : `that are not ${r.value}`
-  if (r.operator === "has") return `with a ${f}`
-  if (r.operator === "lacks") return `with no ${f}`
-  if (r.operator === "other") return `leaving out those whose only ${f} is ${readable(String(r.value))}`
-  return `whose ${f} ${opWords[r.operator] ?? r.operator} ${Array.isArray(r.value) ? r.value.join(" and ") : /^"?\d{4}-/.test(String(r.value)) ? bare(String(r.value)) : readable(String(r.value))}`
-}
-export const understood = (q: Query) => {
-  const verb = { list: "List", count: "Count", sum: `Add up the ${readable(q.of ?? "")} of`, average: `Average the ${readable(q.of ?? "")} of`, min: `Find the smallest ${readable(q.of ?? "")} of`, max: `Find the largest ${readable(q.of ?? "")} of` }[q.want]
-  const w = say(q.where)
-  return `${verb} the ${readable(plural(q.find))}${q.via ? ` in ${readable(plural(q.via))}` : ""}${w ? ", " + w : ""}.`
-}
+export { say, understood } from "./english.ts"
 
 export interface AskRow { readonly values: ReadonlyArray<string>; readonly proof: ReadonlyArray<number> }
 export interface AskResult { readonly status: string; readonly message?: string; readonly kind?: string; readonly yes?: boolean; readonly rows?: ReadonlyArray<AskRow> }
 export type Ask<E> = (ace: string) => Effect.Effect<AskResult, E>
 export interface Answer {
   readonly query: Query
-  readonly headline: string; readonly detail: ReadonlyArray<string>
+  readonly headline: string; readonly failed?: boolean; readonly detail: ReadonlyArray<string>
   readonly things: ReadonlyArray<{ readonly name: string; readonly from: ReadonlyArray<string> }>
   readonly records: ReadonlyArray<string>
   readonly ace: ReadonlyArray<string>; readonly steps: ReadonlyArray<string>; readonly proof: ReadonlyArray<number>
 }
 export const plan = (q: Query, v: Vocab): Array<string> => {
   const t = v.types.get(q.via ?? q.find), rules = q.where.rules
-  const steps = [rules.length ? `Ask the reasoner for ${readable(plural(q.via ?? q.find))} that match ${rules.length === 1 ? "the filter" : `the ${rules.length} filters`}` : t?.things.size === 1 ? `Take the only ${readable(q.via ?? q.find)}` : `Take all ${t?.things.size ?? 0} ${readable(plural(q.via ?? q.find))}`]
-  if (q.via) steps.push(`Collect the different ${readable(plural(q.find))} they name`)
-  if (q.want === "count") steps.push("Count them")
-  if (["sum", "average", "min", "max"].includes(q.want)) steps.push(`${{ sum: "Add up", average: "Average", min: "Compare", max: "Compare" }[q.want as "sum"]} the ${readable(q.of!)} of each`)
+  const n = t?.things.size ?? 0, all = n === 1 ? `the only ${readable(q.via ?? q.find)}` : `all ${n} ${readable(plural(q.via ?? q.find))}`, steps = [rules.length ? `go through ${all} and keep the ones that match` : `take ${all}`]
+  if (q.via) steps.push(`collect the different ${readable(plural(q.find))} they name`)
+  if (q.want === "count") steps.push("count them")
+  if (["sum", "average", "min", "max"].includes(q.want)) steps.push(`${{ sum: "add up", average: "average", min: "compare", max: "compare" }[q.want as "sum"]} the ${readable(q.of!)} of each`)
   return steps
 }
 export const fmt = (n: number, u = "") => u === "INR" ? `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : `${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}${u ? " " + ({ sqyd: "sq yd", sqft: "sq ft", acre: "acres", percent: "%" }[u] ?? u) : ""}`
@@ -137,7 +123,7 @@ export const run = Effect.fn("query.run")(function* <E>(q: Query, v: Vocab, ask:
     }
     for (const [r, c] of cl) if (!c) {
       const p = t?.props.get(r.field), unit = p?.kind === "num" ? mainUnit(p) : ""
-      steps.push(`${q.similar && r.operator === "=" ? "Keep close spellings: " : "Filter: "}${readable(base)} ${say(r)}`)
+      steps.push(`I kept the ${readable(plural(base))} ${say(r)}${q.similar && r.operator === "=" ? ", close spellings included" : ""}.`)
       if (unit && r.operator !== "has" && r.operator !== "lacks") compared.push(`The ${readable(r.field)} in the filter is read in ${unitName(unit)}.`)
       parts.push(new Map([...(t?.things ?? [])].filter((x) => test(r, p?.kind, vals(x, r.field).map((y) => y[2]), unit, q.similar)).map((x) => [x, vals(x, r.field).flatMap((y) => y[3])])))
     }
@@ -148,13 +134,13 @@ export const run = Effect.fn("query.run")(function* <E>(q: Query, v: Vocab, ask:
     return out
   })
   const records = yield* evalSet(q.where)
-  if (failed) return { query: q, headline: failed, detail: [], things: [], records: [], ace, steps, proof: [] } satisfies Answer
+  if (failed) return { query: q, headline: failed, failed: true, detail: [], things: [], records: [], ace, steps, proof: [] } satisfies Answer
   for (const p of records.values()) for (const s of p) proof.add(s)
   const things = new Map<string, Array<string>>()
   if (q.via) { for (const r of records.keys()) for (const x of vals(r, q.find)) { things.set(x[2], [...(things.get(x[2]) ?? []), r]); for (const s of x[3]) proof.add(s) } } else for (const r of records.keys()) things.set(r, [])
   const detail: Array<string> = [...new Set(compared)], label = (n: number, s: string) => `${n.toLocaleString("en-IN")} ${readable(n === 1 ? s : plural(s))}`
   let headline = label(things.size, q.find)
-  if (q.via) detail.push(`They are named in ${label(records.size, q.via)}.`)
+  if (q.via) detail.push(`${things.size === 1 ? "It appears" : "They appear"} in ${label(records.size, q.via)}.`)
   if (q.of && q.want !== "list" && q.want !== "count") {
     // A plot may carry its own area; otherwise the record that names it does.
     const own = [...things.keys()].filter((x) => vals(x, q.of!).length), subjects = own.length ? own : [...records.keys()]
@@ -167,10 +153,10 @@ export const run = Effect.fn("query.run")(function* <E>(q: Query, v: Vocab, ask:
     const n = q.want === "sum" ? total : q.want === "average" ? total / ns.length : q.want === "min" ? Math.min(...ns) : Math.max(...ns)
     headline = ns.length ? fmt(n, main) : `No ${readable(q.of)} found`
     if (ns.length && main === "sqyd") detail.push(`That is ${fmt(n * 9, "sqft")}.`); else if (ns.length && main === "sqft") detail.push(`That is ${fmt(n / 9, "sqyd")}.`)
-    if (ns.length) detail.push(`${{ sum: "Added up", average: "Averaged", min: "Smallest", max: "Largest" }[q.want]} over ${label(ns.length, own.length ? q.find : base)}.`)
+    if (ns.length) detail.push(`I ${{ sum: "added up", average: "averaged", min: "compared", max: "compared" }[q.want]} ${label(ns.length, own.length ? q.find : base)}.`)
     if (q.want === "min" || q.want === "max") { const hit = found.find((f) => convert(f.m!.n, f.m!.u, main) === n); if (hit) detail.push(`It belongs to ${readable(hit.x)}.`) }
     const missing = subjects.length - found.length
-    if (missing) detail.push(`${label(missing, own.length ? q.find : base)} had no ${readable(q.of)}.`)
+    if (missing) detail.push(`${label(missing, own.length ? q.find : base)} had no ${readable(q.of)}, so ${missing === 1 ? "it is" : "they are"} not in this figure.`)
     if (odd) detail.push(`${label(odd, base)} left out, because the unit is missing or can't be converted.`)
   }
   return { query: q, headline, detail, things: [...things].map(([name, from]) => ({ name, from })), records: [...records.keys()], ace, steps, proof: [...proof].sort((x, y) => x - y) } satisfies Answer

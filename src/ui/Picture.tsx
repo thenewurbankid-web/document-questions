@@ -1,4 +1,4 @@
-import { Back } from "./FileView.tsx"
+import { Back, useAt } from "./FileView.tsx"
 import { createImageAnnotator, type ImageAnnotator } from "@annotorious/annotorious"
 import "@annotorious/annotorious/annotorious.css"
 import { Effect } from "effect"
@@ -22,8 +22,8 @@ const tidy = (s: string) => { const t = s.split("\n")[0]!.replace(/^["'*`\s]+|["
 const inside = (p: Mark["points"], x: number, y: number) => p.reduce((on, [a, b], i) => { const [c, d] = p[(i + 1) % p.length]!; return (b > y) !== (d > y) && x < (c - a) * (y - b) / (d - b) + a ? !on : on }, false)
 
 export const Picture = ({ doc }: { doc: Doc }) => {
-  const { edits, open } = useDesk(), drawing = edits.drawings[doc.id] ?? empty, live = useRef(drawing); live.current = drawing
-  const img = useRef<HTMLImageElement>(null), anno = useRef<ImageAnnotator>(undefined), [url, setUrl] = useState<string>(), [tool, setTool] = useState<Tool>("select"), [mode, setMode] = useState<Mode>("menu"), [pick, setPick] = useState<string>(), [pts, setPts] = useState<Array<[number, number]>>([]), [kind, setKind] = useState(""), [msg, setMsg] = useState(""), [count, setCount] = useState(1), [reading, setReading] = useState(false), stop = useRef(false), [found, setFound] = useState(0), [turn, setTurn] = useState<string>()
+  const { edits } = useDesk(), { at: open } = useAt(), drawing = edits.drawings[doc.id] ?? empty, live = useRef(drawing); live.current = drawing
+  const img = useRef<HTMLImageElement>(null), anno = useRef<ImageAnnotator>(undefined), [url, setUrl] = useState<string>(), [tool, setTool] = useState<Tool>("select"), [mode, setMode] = useState<Mode>(open?.tag ? "tag" : "menu"), [pick, setPick] = useState<string>(), [pts, setPts] = useState<Array<[number, number]>>([]), [kind, setKind] = useState(""), [msg, setMsg] = useState(""), [count, setCount] = useState(1), [reading, setReading] = useState(false), stop = useRef(false), [found, setFound] = useState(0), [turn, setTurn] = useState<string>()
   const look = (x: { id: string }) => { const m = live.current.marks.find((k) => k.id === x.id), ok = m?.name && m.kind, c = ok ? "#1a7f5a" as const : "#c77700" as const; return { fill: c, fillOpacity: ok ? 0.18 : 0.12, stroke: c, strokeWidth: 2 } }
   const save = (d: Drawing) => { live.current = d; void desk.draw(doc.id, d) }, change = (id: string, p: Partial<Mark>) => save({ ...live.current, marks: live.current.marks.map((m) => m.id === id ? { ...m, ...p } : m) })
   useEffect(() => { let u = ""; void desk.blob(doc.id).then((b) => { if (b) { u = URL.createObjectURL(b); setUrl(u) } }); return () => URL.revokeObjectURL(u) }, [doc.id])
@@ -36,6 +36,7 @@ export const Picture = ({ doc }: { doc: Doc }) => {
     a.on("createAnnotation", (x: any) => { save({ ...live.current, marks: [...live.current.marks, { id: x.id, points: pointsOf(x), name: "", kind: "", facts: [] }] }); setPick(x.id); setTool("select") })
     a.on("updateAnnotation", (x: any) => change(x.id, { points: pointsOf(x) }))
     a.on("selectionChanged", (x: Array<any>) => { if (x[0]) setPick(x[0].id) })
+    if (mode === "tag") setTool("rectangle")
     if (open?.shape) { setPick(open.shape); a.setSelected(open.shape) }
   }
   useEffect(() => () => { anno.current?.destroy(); anno.current = undefined }, [])

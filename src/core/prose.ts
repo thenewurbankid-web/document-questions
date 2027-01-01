@@ -170,7 +170,7 @@ const clause = (ts: ReadonlyArray<T>, base: string, key: string, src: (ts: Reado
 }
 
 /** Paragraphs of a page as lists of word numbers. Printed lines are joined until a gap or an indent that starts a new paragraph. */
-const paragraphs = (doc: Doc, pn: number): Array<Array<number>> => {
+export const paragraphs = (doc: Doc, pn: number): Array<Array<number>> => {
   const page = doc.pages[pn]!, lines = looseLines(page)
   if (page.layout === "grid") return []
   if (page.layout === "flow") return lines

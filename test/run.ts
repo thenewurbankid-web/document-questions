@@ -10,6 +10,9 @@ import { backed, fromRewrite, question, questionGrammar } from "../src/core/rewr
 import { readProse } from "../src/core/prose.ts"
 import { run, vocab } from "../src/core/query.ts"
 import { suggestions } from "../src/core/suggest.ts"
+import { plain } from "../src/core/english.ts"
+import { conditions } from "../src/core/ruling.ts"
+import { cited, passages, searcher } from "../src/core/sources.ts"
 import type { Doc, Word } from "../src/core/types.ts"
 
 const rows = `Order No,Customer,Item,Quantity,Price (INR),Order Date,Delivered
@@ -52,4 +55,20 @@ const split = fromRewrite("Kiran Kumar purchased plot 7 from Anil Shetty in 2015
 assert.ok(split.facts.length >= 4 && split.facts.every((f) => f.by === "model" && f.src[0]!.words.length === 2 && !/Ravi/.test(factAce(f))))
 assert.equal(question("NONE", "x"), null); assert.equal(question("how many orders with item 9", "how many of item 8"), null); assert.match(questionGrammar("how much", v), /"total price of orders"/)
 for (const q of ["list orders that are not delivered", "total estimated area of roads", "how many orders with item Copper Wire", "total price of orders with customer Ravi Stores"]) assert.ok(hear(q, ctx).kind === "flow", q)
-console.log(`${checks.length} questions and ${project.sentences.length} sentences are right`)
+// Typed the way people type.
+const typed: Array<[string, string]> = [["hwo mnay ordres are ther", "5 orders"], ["how mny orders form asha tradrs", "3 orders"], ["totl price of ordrs", "₹14,040"], ["toatl quantty of oders with itm copper wire", "20"], ["howmany orders", "5 orders"], ["orders price more then 2000", "3 orders"], ["pls count orders in aprl", "2 orders"], ["how much did asha traders spend", "₹5,640"], ["ordr 1004", "record"], ["whihc ordrs are not deliverd", "2 orders"], ["orders by customer", "group"], ["where does it say paint", "search"], ["is order 1002 delivered", "record"]]
+for (const [q, want] of typed) assert.equal(await ask(q), want, q)
+// Said in the chat: facts wait for a yes, and rules become ACE that the reasoner accepts.
+assert.equal(await ask("mark order 1002 as delivered"), "asks: Until now the files said: Order 1002 is not delivered. Shall I replace that?")
+assert.match(String(await ask("asha rao sold plot 12 to ravi kumar for Rs 500 on 3 march 2024")), /^asks/)
+const ruleOf = (q: string) => { const h = hear(q, ctx), s = h.kind === "flow" ? next(h.flow, h.slots, ctx) : undefined; return s && "action" in s && s.action.do === "rule" ? s.action.text : "" }
+const rules = ["If an order is not delivered then it is pending", "orders with price over 2500 are large", "every order with no order date is incomplete", "steel bolts means heavy", "orders from ravi stores that are not delivered are late"].map(ruleOf)
+assert.deepEqual(rules.map((r) => r && (k("add", [[9000, r]])[0] as any).status), rules.map(() => "ok"), rules.join("\n"))
+assert.equal(plain(rules[1]!), "For an order: if its price is more than ₹2,500, then it is large."); assert.equal(plain('The order-date of Order-1001 is "2025-03-12".'), "The order date of Order 1001 is 12 March 2025.")
+assert.ok(conditions("2500 or more", v).includes("orders with a price over 2,500"))
+// Searching the words of every file, and answers that must stand in the part they point to.
+const lease = { ...say("The lease runs for three years. The rent is Rs 12,000 a month and is paid to Asha Rao."), id: "lease", name: "lease.txt" }, parts = passages([docs[0]!, lease], build([docs[0]!, lease], [], noEdits)), found = searcher(parts)
+assert.equal(found("who gets the rennt").hits[0]?.src?.doc, "lease"); assert.equal(found("zebra").hits.length, 0); assert.equal(found("copper wire").hits.length, 2)
+const hits = found("rent").hits
+assert.equal(cited("[1] The rent of Rs 12,000 a month is paid to Asha Rao.", hits, "who gets the rent").length, 1); assert.equal(cited("[1] The rent of Rs 15,000 is paid to Asha Rao.\n[1] The rent is paid to Ravi Kumar.\n[9] Yes.", hits, "who gets the rent").length, 0)
+console.log(`${checks.length + typed.length} questions, ${rules.length} rules and ${project.sentences.length} sentences are right`)
