@@ -13,7 +13,7 @@ const App = () => {
   const { view, project, busy, suggested, docs, edits, ctx, errors } = useDesk(), [more, setMore] = useState(false), [over, setOver] = useState(false)
   useEffect(() => { void desk.start() }, [])
   const empty = !docs.length && !edits.added.length, start = empty || (!!busy && !ctx.v.types.size)
-  const extra: Array<[View, string, string, number]> = [["search", "Search", "Questions with filters", 0], ["table", "Table", "All records in rows", 0], ["facts", "Facts", "Every sentence, to read or change", 0], ["suggested", "Suggestions", "Facts waiting for your yes", suggested.length], ["doubts", "Doubts", "Things I am not sure about", project.doubts.length]]
+  const extra: Array<[View, string, string, number]> = [["search", "Search", "Questions with filters", 0], ["table", "Table", "All records in rows", 0], ["facts", "Facts", "All records, grouped the way you like", 0], ["suggested", "Suggestions", "Facts waiting for your yes", suggested.length], ["doubts", "Doubts", "Things I am not sure about", project.doubts.length]]
   const at = extra.find(([k]) => k === view), waiting = suggested.length + project.doubts.length, go = (v: View) => { setMore(false); desk.show(v) }
   return <div className={`app${start ? " start" : ""}${view === "ask" ? " asking" : ""}${view === "ask" || view === "files" ? " home" : ""}${over ? " over" : ""}`} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); void desk.add([...e.dataTransfer.files]) }}>
     <header>

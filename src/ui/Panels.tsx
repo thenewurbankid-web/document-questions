@@ -7,6 +7,7 @@ import { mainTypes } from "../core/suggest.ts"
 import type { Doc } from "../core/types.ts"
 import { desk, useDesk } from "../desk.ts"
 import { pdfjs } from "../services.ts"
+import { howMade, Records } from "./Records.tsx"
 
 export const download = (name: string, text: string, type = "text/plain") => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
 
@@ -45,13 +46,17 @@ export const FilesPane = () => {
   </div>
 }
 export const Facts = () => {
+  const [cards, setCards] = useState(true)
+  return <div><div className="tabs small2"><button aria-selected={cards} role="tab" onClick={() => setCards(true)}>Records</button><button aria-selected={!cards} role="tab" onClick={() => setCards(false)}>All sentences</button></div>{cards ? <Records /> : <Sentences />}</div>
+}
+const Sentences = () => {
   const { project, rejected, edits } = useDesk(), [find, setFind] = useState(""), [text, setText] = useState(""), [n, setN] = useState(200), [editing, setEditing] = useState<string>()
   const list = useMemo(() => { const f = find.toLowerCase().replace(/ /g, "-"), g = find.toLowerCase(); return [...project.sentences].filter((s) => !g || s.text.toLowerCase().includes(f) || s.text.toLowerCase().includes(g)).sort((a, b) => Number(rejected.has(b.id)) - Number(rejected.has(a.id)) || Number(b.by === "you") - Number(a.by === "you")) }, [project, find, rejected])
   const save = () => { const t = text.trim(); if (!t) return; void desk.addText(/[.?]$/.test(t) ? t : t + ".", project.sentences.find((s) => s.text === editing)?.src ?? [], editing ? [editing] : []); setText(""); setEditing(undefined) }
   return <div className="facts"><p>{project.sentences.length.toLocaleString("en-IN")} sentences in Attempto Controlled English{rejected.size ? `, ${rejected.size} not understood` : ""}. <button className="link" onClick={() => download("knowledge-base.ace.txt", project.sentences.map((s) => s.text).join("\n"))}>Download</button></p>
     <form className="bar" onSubmit={(e) => { e.preventDefault(); save() }}><input value={text} onChange={(e) => setText(e.target.value)} placeholder='Write a fact or rule, such as "If an order X is not delivered then X is open."' aria-label="New ACE sentence" /><button>{editing ? "Replace" : "Add"}</button>{editing && <button type="button" onClick={() => { setEditing(undefined); setText("") }}>Cancel</button>}</form>
     <input className="find" value={find} onChange={(e) => { setFind(e.target.value); setN(200) }} placeholder="Find in the sentences" aria-label="Find in the sentences" />
-    <ul className="ace">{list.slice(0, n).map((s) => <li key={s.text} className={rejected.has(s.id) ? "bad" : ""}><code>{s.text}</code>{rejected.has(s.id) && <em>{rejected.get(s.id)}</em>}<span className="acts">{s.by === "you" && <span className="tag">added by you{s.src[0] ? "" : ", no source"}</span>}{s.src[0] && <button className="link" onClick={() => desk.openSrc(s.src[0]!)}>Source</button>}<button className="link" onClick={() => { setText(s.text); setEditing(s.text); window.scrollTo(0, 0) }}>Edit</button><button className="link" onClick={() => void desk.removeText(s.text)}>Remove</button></span></li>)}</ul>
+    <ul className="ace">{list.slice(0, n).map((s) => <li key={s.text} className={rejected.has(s.id) ? "bad" : ""}><code>{s.text}</code>{rejected.has(s.id) && <em>{rejected.get(s.id)}</em>}<span className="acts">{(s.by === "you" || s.by === "model") && <span className="tag">{howMade[s.by]}{s.src[0] ? "" : ", no source"}</span>}{s.src[0] && <button className="link" onClick={() => desk.openSrc(s.src[0]!)}>Source</button>}<button className="link" onClick={() => { setText(s.text); setEditing(s.text); window.scrollTo(0, 0) }}>Edit</button><button className="link" onClick={() => void desk.removeText(s.text)}>Remove</button></span></li>)}</ul>
     {list.length > n && <button onClick={() => setN(n + 500)}>Show more ({list.length - n} left)</button>}
     {edits.removed.length > 0 && <details><summary>{edits.removed.length} removed</summary><ul className="ace">{edits.removed.map((t) => <li key={t}><code>{t}</code><button className="link" onClick={() => void desk.edit((e) => ({ ...e, removed: e.removed.filter((x) => x !== t) }))}>Put back</button></li>)}</ul></details>}</div>
 }

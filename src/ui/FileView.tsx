@@ -74,7 +74,7 @@ const Selection = ({ doc, page, sel, sentences, clear }: { doc: Doc; page: numbe
     <h3>Add a fact from them</h3><FactForm key={text} thing={about ? readable(about) : ""} value={text} src={src} />
     <button onClick={() => { void desk.edit((e) => ({ ...e, ignored: [...e.ignored, src] })); clear() }}>Not needed</button></div>
 }
-export const FactForm = ({ thing, value, src }: { thing: string; value: string; src: Src }) => <form className="fact" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget), g = (k: string) => String(f.get(k) ?? "").trim(); if (g("thing") && g("property") && g("value")) void desk.addFact(factFrom(g("thing"), g("property"), g("value"), [src])) }}>
+export const FactForm = ({ thing, value, src }: { thing: string; value: string; src?: Src }) => <form className="fact" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget), g = (k: string) => String(f.get(k) ?? "").trim(); if (g("thing") && g("property") && g("value")) void desk.addFact(factFrom(g("thing"), g("property"), g("value"), src ? [src] : [])) }}>
   <label>About<input name="thing" list="things" defaultValue={thing} required placeholder="Invoice 23" /></label><label>Property<input name="property" list="props" required placeholder="area, owner, or type" /></label><label>Value<input name="value" defaultValue={value} required /></label><button className="primary">Add fact</button></form>
 
 const Canvas = ({ doc, page }: { doc: Doc; page: number }) => {

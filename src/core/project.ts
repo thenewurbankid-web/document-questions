@@ -90,7 +90,7 @@ export const build = (docs: ReadonlyArray<Doc>, guides: ReadonlyArray<Guide>, ed
     d.pages[0]?.words.forEach((w, i) => { if (w.br) { end(); cur = [] } cur.push(i) }); end()
     for (const t of d.ace ?? []) { const words = lines.get(t.split(/\s+/).join(" ")); put(t, words ? [{ doc: d.id, page: 0, words }] : [], "file") }
   }
-  for (const a of edits.added) put(a.text, a.src, "you")
+  for (const a of edits.added) put(a.text, a.src, a.fact?.by === "model" ? "model" : "you")
   const used = new Set(guideOf.values())
   for (const g of guides) if (used.has(g.name)) for (const r of g.rules ?? []) put(r, [], "file")
 
