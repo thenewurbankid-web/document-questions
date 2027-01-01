@@ -5,6 +5,8 @@ import { engine } from "./engine.mjs"
 import { hear, next, type Context } from "../src/core/flows.ts"
 import { build, noEdits } from "../src/core/project.ts"
 import { factAce } from "../src/core/ace.ts"
+import { countAlong, fitSizes, sizesIn } from "../src/core/numbers.ts"
+import { backed, fromRewrite, question, questionGrammar } from "../src/core/rewrite.ts"
 import { readProse } from "../src/core/prose.ts"
 import { run, vocab } from "../src/core/query.ts"
 import { suggestions } from "../src/core/suggest.ts"
@@ -36,4 +38,18 @@ const say = (t: string): Doc => ({ id: "p", name: "note.txt", kind: "text", how:
 const prose = (t: string) => readProse(say(t), () => false).suggestions.flatMap((s) => s.facts.map(factAce)).join(" ")
 assert.equal(prose("Asha Rao sold plot 12 to Ravi Kumar for Rs 5,00,000 on 3 March 2024."), 'Sell-Note-1 is a sell-event. Asha-Rao is a doer of Sell-Note-1. Plot-12 is an object of Sell-Note-1. Ravi-Kumar is a recipient of Sell-Note-1. The amount of Sell-Note-1 is 500000 INR. The date of Sell-Note-1 is "2024-03-03".')
 for (const t of ["If the tenant leaves early, the deposit is lost.", "The tenant must pay a deposit of Rs 500.", "No dividend was declared.", "She signed the agreement.", "Did Asha sell the house?"]) assert.equal(prose(t), "", t)
+// Numbers along a row: misread ones are repaired, and a row without a clear count stays open.
+const row = [0, 1, 2, 3, 4].map((i) => ({ x: i * 12, y: 0, w: 10, h: 20 }))
+assert.deepEqual([...countAlong(row, [[41], [42], [13], [44], []]).values()], [41, 42, 43, 44, 45])
+assert.equal(countAlong(row, [[41], [7], [90], [3], []]).size, 0)
+const box = (w: number, h: number): Array<[number, number]> => [[0, 0], [w, 0], [w, h], [0, h]]
+assert.deepEqual(sizesIn("30 x 40, 40×40 ft"), [1200, 1600])
+assert.deepEqual(fitSizes([box(60, 80), box(61, 80), box(80, 82), box(300, 300)], [1200, 1600])!.areas, [1200, 1200, 1600, null])
+// The model may only reword: nothing that is not in the original gets through.
+const long = "Kiran Kumar, who purchased plot 7 from Anil Shetty in 2015, later mortgaged it to Canara Bank for Rs 30,00,000."
+assert.ok(backed("Kiran Kumar mortgaged plot 7 to Canara Bank for Rs 30,00,000.", long)); assert.ok(!backed("Kiran Kumar mortgaged plot 7 to State Bank for Rs 30,00,000.", long)); assert.ok(!backed("Kiran Kumar purchased plot 8 in 2015.", long))
+const split = fromRewrite("Kiran Kumar purchased plot 7 from Anil Shetty in 2015.\nKiran Kumar sold plot 7 to Ravi.", { id: "prose:p:0:0", doc: "p", text: long, src: { doc: "p", page: 0, words: [0, 1] }, facts: [] }, say(long))!
+assert.ok(split.facts.length >= 4 && split.facts.every((f) => f.by === "model" && f.src[0]!.words.length === 2 && !/Ravi/.test(factAce(f))))
+assert.equal(question("NONE", "x"), null); assert.equal(question("how many orders with item 9", "how many of item 8"), null); assert.match(questionGrammar("how much", v), /"total price of orders"/)
+for (const q of ["list orders that are not delivered", "total estimated area of roads", "how many orders with item Copper Wire", "total price of orders with customer Ravi Stores"]) assert.ok(hear(q, ctx).kind === "flow", q)
 console.log(`${checks.length} questions and ${project.sentences.length} sentences are right`)

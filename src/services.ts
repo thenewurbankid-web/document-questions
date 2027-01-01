@@ -9,6 +9,7 @@ import readSheets from "read-excel-file/browser"
 import { createWorker, type Worker as Ocr } from "tesseract.js"
 import { type Edits } from "./core/project.ts"
 import type { AskResult, Rule } from "./core/query.ts"
+import type { Turn } from "./core/rewrite.ts"
 import type { Shape } from "./core/shapes.ts"
 import { type Cell, type Doc, Guide, type Page, type Triple, type Word } from "./core/types.ts"
 
@@ -21,15 +22,15 @@ const text = (e: unknown) => String((e as Error)?.message ?? e)
 /** Turns a worker into a function that returns Effects. The worker starts on first use. */
 const client = (make: () => Worker) => {
   let w: Worker | undefined, n = 0
-  const waiting = new Map<number, { ok: (x: any) => void; no: (e: EngineError) => void }>()
+  const waiting = new Map<number, { ok: (x: any) => void; no: (e: EngineError) => void; say?: (s: string) => void }>()
   const start = () => {
     const x = make()
-    x.onmessage = (e) => { const { id, ok, error } = e.data, p = waiting.get(id); waiting.delete(id); if (error !== undefined) p?.no(new EngineError({ message: error })); else p?.ok(ok) }
+    x.onmessage = (e) => { const { id, ok, error, note } = e.data, p = waiting.get(id); if (note) return p?.say?.(note); waiting.delete(id); if (error !== undefined) p?.no(new EngineError({ message: error })); else p?.ok(ok) }
     x.onerror = (e) => { for (const p of waiting.values()) p.no(new EngineError({ message: e.message || "A background part of the page did not start." })); waiting.clear(); w = undefined }
     return x
   }
-  return <A>(op: string, arg?: unknown, move: Array<Transferable> = []) => Effect.tryPromise({
-    try: () => new Promise<A>((ok, no) => { w ??= start(); const id = ++n; waiting.set(id, { ok, no }); w.postMessage({ id, op, arg }, move) }),
+  return <A>(op: string, arg?: unknown, move: Array<Transferable> = [], say?: (s: string) => void) => Effect.tryPromise({
+    try: () => new Promise<A>((ok, no) => { w ??= start(); const id = ++n; waiting.set(id, { ok, no, ...(say ? { say } : {}) }); w.postMessage({ id, op, arg }, move) }),
     catch: (e) => e instanceof EngineError ? e : new EngineError({ message: text(e) })
   })
 }
@@ -173,5 +174,36 @@ export class Store extends Context.Service<Store, {
     keep: (id: string, b: Blob) => quiet(async () => { await set("blob:" + id, b); void navigator.storage?.persist?.().catch(() => false) }, undefined), drop: (id: string) => quiet(() => del("blob:" + id), undefined)
   } })())
 }
-export const runtime = ManagedRuntime.make(Layer.mergeAll(Kb.layer, Files.layer, Store.layer))
+/** Optional models that read pictures. Sizes are what gets downloaded, once. */
+export const pictureModels = [
+  { id: "onnx-community/Qwen3.5-0.8B-ONNX", label: "Small", gb: 0.7, trim: 0 },
+  { id: "onnx-community/Qwen3.5-2B-ONNX", label: "Better", gb: 1.8, trim: 0.2 }
+] as const
+export type PictureModel = (typeof pictureModels)[number]
+/** Models need the browser's access to the graphics chip. */
+export const canRunModels = async () => !!(await (navigator as any).gpu?.requestAdapter().catch(() => null))
+/** Whether the person has already agreed to download the word model. */
+export const wordsReady = { get: () => { try { return localStorage.getItem("word-model") === "yes" } catch { return false } }, set: () => { try { localStorage.setItem("word-model", "yes") } catch { /* private window */ } } }
+export const removeModels = async () => { try { localStorage.removeItem("word-model") } catch { /* private window */ } for (const k of await caches.keys()) if (/^(transformers|webllm)/.test(k)) await caches.delete(k) }
+export class Eyes extends Context.Service<Eyes, {
+  readonly load: (m: PictureModel, say: Say) => Effect.Effect<unknown, EngineError>
+  readonly read: (m: PictureModel, ask: string, img: ImageData) => Effect.Effect<string, EngineError>
+}>()("app/Eyes") {
+  static readonly layer = Layer.sync(Eyes, () => {
+    const call = client(() => new Worker(new URL("./workers/picture.worker.ts", import.meta.url), { type: "module" }))
+    return { load: (m, say) => call("load", { model: m.id }, [], say), read: (m, ask, img) => call<string>("read", { model: m.id, ask, data: img.data.buffer, width: img.width, height: img.height }, [img.data.buffer as ArrayBuffer]) }
+  })
+}
+/** The optional WebLLM model that rewords questions and splits long sentences. */
+export const wordModel = { id: "Qwen3.5-2B", gb: 1.1 } as const
+export class Words extends Context.Service<Words, {
+  readonly load: (say: Say) => Effect.Effect<unknown, EngineError>
+  readonly write: (turns: ReadonlyArray<Turn>, max: number, grammar?: string) => Effect.Effect<string, EngineError>
+}>()("app/Words") {
+  static readonly layer = Layer.sync(Words, () => {
+    const call = client(() => new Worker(new URL("./workers/words.worker.ts", import.meta.url), { type: "module" }))
+    return { load: (say) => call("load", { model: wordModel.id }, [], say), write: (turns, max, grammar) => call<string>("write", { model: wordModel.id, turns, max, grammar }) }
+  })
+}
+export const runtime = ManagedRuntime.make(Layer.mergeAll(Kb.layer, Files.layer, Store.layer, Eyes.layer, Words.layer))
 export { pdfjs }

@@ -160,7 +160,7 @@ export const hear = (text: string, ctx: Context): Heard => {
   if (/^(add|edit|fix|correct|change|update)\b/.test(low)) { const th = thingOf(low.replace(/^(add|edit|fix|correct|change|update)\s*(a |the )?(fact)?( about| for| to| of)?/, "")); return { kind: "flow", flow: "edit", slots: th ? { thing: th.value } : {} } }
   const cmp = /^compare\b\s*(.*)$/.exec(low) ?? (/\b(vs|versus)\b/.test(low) ? [low, low] : null)
   if (cmp) {
-    const two = cmp[1]!.split(/\s+(?:and|with|to|vs\.?|versus)\s+/), fits = new Map<string, { field: string; a: string; b: string; label: string }>()
+    const apart = cmp[1]!.split(/\s+(?:with|to|vs\.?|versus)\s+/), two = apart.length === 2 ? apart : cmp[1]!.split(/\s+and\s+/), fits = new Map<string, { field: string; a: string; b: string; label: string }>()
     if (two.length === 2) for (const t of [...mainTypes(v)].sort((x, y) => x.things.size - y.things.size))
       for (const [p, opts] of [["", [...t.things]] as const, ...[...t.props.values()].filter((p) => p.kind === "name").map((p) => [p.name, [...p.values.keys()]] as const)]) {
         const m = matcher(opts.map((x) => o(readable(x), x))), a = m(two[0]!), b = m(two[1]!), x = a.exact ?? a.close[0], y = b.exact ?? b.close[0]

@@ -10,7 +10,7 @@ import type { Doc, Fact, Src, Val } from "./types.ts"
  * questions, conditions, negations, duties ("must"), and sentences about "it" or "she".
  */
 export interface Suggestion { readonly id: string; readonly doc: string; readonly text: string; readonly src: Src; readonly facts: ReadonlyArray<Fact> }
-export interface Prose { readonly suggestions: ReadonlyArray<Suggestion>; readonly sentences: number }
+export interface Prose { readonly suggestions: ReadonlyArray<Suggestion>; /** Statements that were too long or too involved to read, with no facts yet. */ readonly skipped: ReadonlyArray<Suggestion>; readonly sentences: number }
 interface T { readonly t: string; readonly n: string; readonly root: string; readonly tags: Set<string>; readonly w: number; readonly comma: boolean; readonly dash: boolean }
 
 const writer = (ts: ReadonlyArray<T>) => ts.length === 1 && /^(we|i)$/.test(ts[0]!.n)
@@ -182,8 +182,8 @@ const paragraphs = (doc: Doc, pn: number): Array<Array<number>> => {
   return out
 }
 export const readProse = (doc: Doc, taken: (page: number, word: number) => boolean): Prose => {
-  const suggestions: Array<Suggestion> = [], base = doc.name.replace(/(\.ace)?\.\w+$/, ""); let count = 0
-  if (doc.kind === "ace" || doc.kind === "sheet") return { suggestions, sentences: 0 }
+  const suggestions: Array<Suggestion> = [], skipped: Array<Suggestion> = [], base = doc.name.replace(/(\.ace)?\.\w+$/, ""); let count = 0
+  if (doc.kind === "ace" || doc.kind === "sheet") return { suggestions, skipped, sentences: 0 }
   doc.pages.forEach((page, pn) => { for (const para of paragraphs(doc, pn)) {
     if (para.length < 3 || para.filter((w) => taken(pn, w)).length > para.length / 2) continue
     let text = ""; const at: Array<number> = []; for (const w of para) { const t = (text ? " " : "") + page.words[w]!.t; text += t; for (let i = 0; i < t.length; i++) at.push(w) }
@@ -196,8 +196,8 @@ export const readProse = (doc: Doc, taken: (page: number, word: number) => boole
       if (/\?\s*$/.test(s.text) || /["“”]/.test(s.text) && /^(i|we)$/.test(ts[0]!.n) || /^(if|when|unless|although|though|while|whether|because|as|once|after|before|until)$/.test(ts[0]!.n)) continue
       const src = (x: ReadonlyArray<T>): Src => ({ doc: doc.id, page: pn, words: [...new Set(x.map((y) => y.w))].sort((a, b) => a - b) }), key = `${base} ${pn ? `${pn + 1} ` : ""}${count}`
       const facts = clause(ts, base, key, src)
-      if (facts.length) suggestions.push({ id: `prose:${doc.id}:${pn}:${ts[0]!.w}`, doc: doc.id, text: s.text.trim(), src: src(ts), facts })
+      if (facts.length || ts.length >= 8) (facts.length ? suggestions : skipped).push({ id: `prose:${doc.id}:${pn}:${ts[0]!.w}`, doc: doc.id, text: s.text.trim(), src: src(ts), facts })
     }
   } })
-  return { suggestions, sentences: count }
+  return { suggestions, skipped, sentences: count }
 }

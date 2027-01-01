@@ -3,6 +3,7 @@ import { coverage, isoDate, mapDoc, type Mapped, measure } from "./mapping.ts"
 import { matchNames } from "./names.ts"
 import { forms } from "./prose.ts"
 import { pageText } from "./text.ts"
+import type { Suggestion } from "./prose.ts"
 import type { By, Doc, Doubt, Drawing, Fact, Guide, Sentence, Src } from "./types.ts"
 
 /** What the user decided or typed. Kept apart from what was read, so files can be read again without losing it. */
@@ -15,8 +16,10 @@ export interface Edits {
   readonly settled: ReadonlyArray<string>
   readonly ignored: ReadonlyArray<Src>
   readonly drawings: Readonly<Record<string, Drawing>>
+  /** What the optional model made of long sentences. An entry without facts was tried and gave nothing. */
+  readonly proposed: ReadonlyArray<Suggestion>
 }
-export const noEdits: Edits = { added: [], removed: [], same: [], apart: [], types: {}, settled: [], ignored: [], drawings: {} }
+export const noEdits: Edits = { added: [], removed: [], same: [], apart: [], types: {}, settled: [], ignored: [], drawings: {}, proposed: [] }
 
 export interface Project {
   readonly sentences: ReadonlyArray<Sentence>
@@ -49,7 +52,7 @@ export const build = (docs: ReadonlyArray<Doc>, guides: ReadonlyArray<Guide>, ed
     if (!m.name || !m.kind) continue
     const src = [{ doc: d.id, page: 0, words: [], shape: m.id }], thing = markName(m), s = edits.drawings[d.id]!.scale
     drawn.push({ thing, property: "type", value: { k: "name", v: noun(m.kind) }, src, by: "you" })
-    if (s) drawn.push({ thing, property: "estimated-area", value: { k: "num", n: Math.round(polygonArea(m.points) * (s.length / s.px) ** 2), u: areaUnit[s.unit] ?? "sq" + noun(s.unit) }, src, by: "you" })
+    if (s || m.area) { const unit = m.area?.unit ?? s!.unit; drawn.push({ thing, property: "estimated-area", value: { k: "num", n: Math.round(m.area?.n ?? polygonArea(m.points) * (s!.length / s!.px) ** 2), u: areaUnit[unit] ?? "sq" + noun(unit) }, src, by: "you" }) }
     for (const [p, v] of m.facts) if (p && v) drawn.push({ ...factFrom(m.name, p, v, src), thing })
   }
 

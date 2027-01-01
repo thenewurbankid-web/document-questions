@@ -1,6 +1,6 @@
 # Document questions
 
-Add files, see what became facts, and ask questions. Everything runs in the browser. There is no server and no AI model, and files never leave the computer.
+Add files, see what became facts, and ask questions. Everything runs in the browser. There is no server, and files never leave the computer. AI models are optional: nothing is downloaded until you press a button that shows the size.
 
 ## Run it
 
@@ -17,17 +17,27 @@ A GitHub Pages site is normally public. Keep your documents, and any facts expor
 3. Attempto's own parser (APE) reads the sentences inside SWI-Prolog, compiled to WebAssembly. Prolog finds the matching records and the sentences behind each one. Counting and adding up is done on those records in plain code.
 4. The chat follows a fixed menu: count, total, list, look up, compare, gaps, add or fix a fact.
 
+## Optional AI models
+
+They need a browser with WebGPU (recent Chrome on a computer or a newer Android phone). Without it the buttons are replaced by a note, and everything else works. Model files come from Hugging Face and, for WebLLM, GitHub. They are kept in the browser until you remove them.
+
+- **Numbers on a picture** (Transformers.js, Qwen3.5 0.8B or 2B, 0.7 or 1.8 GB). After "Find outlines", the model reads the number in each outline. Numbers in a row usually go up or down by one, so a row is filled in only when one count clearly fits the readings. Other outlines stay open and show what the model read.
+- **Long sentences** (WebLLM, Qwen3.5 2B, 1.1 GB). The model splits a long sentence into short ones. Short sentences with a name or number that is not in the original are dropped. The ordinary sentence reader turns the rest into suggestions to accept, fix or reject.
+- **Questions in your own words** (the same WebLLM model). When the chat can't read a question, the model picks the plain question that means the same. You confirm it, and the rules work out the answer.
+
+Sizes need no model: type the sizes written on the picture, such as "30 x 40, 40 x 40", and each outline gets the nearest one.
+
 You can also add an `.ace.txt` file with one ACE sentence or rule on each line.
 
 ## What it does not do yet
 
-- Long or complicated sentences are not turned into facts. Neither are conditions, negations, duties and sentences about "it" or "she". They stay highlighted, and you can select words and add the fact by hand.
+- Without the optional model, long or complicated sentences are not turned into facts. Neither are conditions, negations, duties and sentences about "it" or "she". They stay highlighted, and you can select words and add the fact by hand.
 - Tables in scanned pages are read as words, not as tables.
-- Handwriting is mostly not read. Areas measured on a picture are estimates.
+- Without the optional model, handwriting is mostly not read. Areas measured on a picture are estimates.
 
 ## Parts
 
-APE (LGPL-3.0, see `public/engine/LICENSE-APE.txt`; its unmodified Prolog source is packed in `public/engine/ape.json`), SWI-Prolog (`swipl-wasm`), Pyodide, pdfplumber, PDF.js, Tesseract.js, OpenCV.js, Annotorious, Effect, React, React Query Builder, Downshift, Tabulator, MiniSearch, compromise, Papa Parse, read-excel-file, mammoth, fflate, idb-keyval.
+APE (LGPL-3.0, see `public/engine/LICENSE-APE.txt`; its unmodified Prolog source is packed in `public/engine/ape.json`), SWI-Prolog (`swipl-wasm`), Pyodide, pdfplumber, PDF.js, Tesseract.js, OpenCV.js, Annotorious, Effect, React, React Query Builder, Downshift, Tabulator, MiniSearch, compromise, Papa Parse, read-excel-file, mammoth, fflate, idb-keyval, Transformers.js with ONNX Runtime, WebLLM.
 
 Written for this tool: `public/engine/reason.pl` (from APE's output to Prolog facts), `src/core` (tables to sentences, name matching, the question flows) and the screens in `src/ui`.
 

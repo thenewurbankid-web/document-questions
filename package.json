@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@annotorious/annotorious": "^3.10.1",
+    "@huggingface/transformers": "^4.4.0",
+    "@mlc-ai/web-llm": "^0.2.89",
     "@techstark/opencv-js": "^5.0.0-release.1",
     "compromise": "^14.22.1",
     "downshift": "^9.7.7",

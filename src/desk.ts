@@ -5,9 +5,10 @@ import { type Context, withStanding } from "./core/flows.ts"
 import { build, type Edits, noEdits, type Project } from "./core/project.ts"
 import { all, amount, type Answer, fmt, type Query, type Rule, run, vocab } from "./core/query.ts"
 import { type Prose, readProse, type Suggestion } from "./core/prose.ts"
+import { fromRewrite, sentenceTurns } from "./core/rewrite.ts"
 import { suggestions } from "./core/suggest.ts"
 import type { Doc, Drawing, Fact, Guide, Sentence, Src } from "./core/types.ts"
-import { Files, Kb, runtime, Store } from "./services.ts"
+import { Files, Kb, runtime, Store, Words } from "./services.ts"
 
 export type View = "ask" | "files" | "search" | "file" | "facts" | "table" | "suggested" | "doubts"
 export interface Answered extends Omit<Answer, "proof"> { readonly sources: ReadonlyArray<Sentence> }
@@ -15,12 +16,12 @@ export interface Side { readonly title: string; readonly head: ReadonlyArray<str
 export interface State {
   readonly docs: ReadonlyArray<Doc>; readonly guides: ReadonlyArray<Guide>; readonly own: ReadonlyArray<Guide>; readonly edits: Edits
   readonly memory: Record<string, string>; readonly standing: ReadonlyArray<Rule>
-  readonly suggested: ReadonlyArray<Suggestion>; readonly project: Project; readonly ctx: Context; readonly rejected: ReadonlyMap<number, string>
+  readonly suggested: ReadonlyArray<Suggestion>; /** Long sentences that gave no facts yet. */ readonly skipped: ReadonlyArray<Suggestion>; readonly project: Project; readonly ctx: Context; readonly rejected: ReadonlyMap<number, string>
   readonly busy: string; readonly errors: ReadonlyArray<string>
   readonly view: View; readonly back: View; readonly open?: { readonly doc: string; readonly page: number; readonly words: ReadonlyArray<number>; readonly shape?: string }
 }
 const none = build([], [], noEdits), emptyV = vocab([])
-let state: State = { docs: [], guides: [], own: [], edits: noEdits, memory: {}, standing: [], suggested: [], project: none, ctx: { v: emptyV, project: none, memory: {}, standing: [], suggest: () => [] }, rejected: new Map(), busy: "Starting", errors: [], view: "ask", back: "files" }
+let state: State = { docs: [], guides: [], own: [], edits: noEdits, memory: {}, standing: [], suggested: [], skipped: [], project: none, ctx: { v: emptyV, project: none, memory: {}, standing: [], suggest: () => [] }, rejected: new Map(), busy: "Starting", errors: [], view: "ask", back: "files" }
 const listeners = new Set<() => void>()
 const put = (p: Partial<State>) => { state = { ...state, ...p }; if (p.memory || p.standing) state = { ...state, ctx: { ...state.ctx, memory: state.memory, standing: state.standing } }; listeners.forEach((l) => l()) }
 export const useDesk = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, () => state)
@@ -32,13 +33,15 @@ const failed = (e: Cause.Cause<unknown>) => { const x = Cause.squash(e) as Error
 
 const prose = new Map<string, Prose>()
 /** Facts proposed from sentences that nothing else has used. Each file is read once. */
-const propose = (project: Project): Array<Suggestion> => {
-  const settled = new Set(state.edits.settled)
-  return state.docs.filter((d) => !project.copies.has(d.id)).flatMap((d) => {
+const propose = (project: Project): Pick<State, "suggested" | "skipped"> => {
+  const settled = new Set(state.edits.settled), tried = new Map(state.edits.proposed.map((s) => [s.id, s])), suggested: Array<Suggestion> = [], skipped: Array<Suggestion> = []
+  for (const d of state.docs.filter((d) => !project.copies.has(d.id))) {
     const c = project.cover.get(d.id), taken = (p: number, w: number) => !!c?.used[p]?.has(w) || !!c?.ignored[p]?.has(w)
     const r = prose.get(d.id) ?? readProse(d, taken); prose.set(d.id, r)
-    return r.suggestions.filter((s) => !settled.has(s.id))
-  })
+    suggested.push(...[...r.suggestions, ...r.skipped.flatMap((s) => tried.get(s.id)?.facts.length ? [tried.get(s.id)!] : [])].filter((s) => !settled.has(s.id)))
+    skipped.push(...r.skipped.filter((s) => !tried.has(s.id)))
+  }
+  return { suggested, skipped }
 }
 let chain: Promise<void> = Promise.resolve()
 /** Turns files and edits into ACE sentences, gives them to the reasoner, and reads back what it now knows. */
@@ -48,7 +51,7 @@ const rebuild = () => chain = chain.then(async () => {
   const out = await runtime.runPromiseExit(Effect.gen(function* () { return yield* (yield* Kb).load(project.dictionary, project.sentences.map((s) => [s.id, s.text] as const)) }))
   if (Exit.isFailure(out)) { put({ project, busy: "", errors: [...state.errors, `The reasoner failed: ${failed(out.cause)}`] }); return }
   const v = vocab(out.value.triples)
-  put({ project, suggested: propose(project), rejected: out.value.rejected, ctx: { v, project, memory: state.memory, standing: state.standing, suggest: suggestions(v) }, busy: "" })
+  put({ project, ...propose(project), rejected: out.value.rejected, ctx: { v, project, memory: state.memory, standing: state.standing, suggest: suggestions(v) }, busy: "" })
   await save()
 })
 
@@ -91,6 +94,23 @@ export const desk = {
     return { ...e, added: [...e.added.filter((a) => !fresh.has(a.text)), ...[...fresh].map(([text, fact]) => ({ text, src: fact.src, fact }))], removed: e.removed.filter((r) => !fresh.has(r)), settled: [...e.settled, ...list.map((s) => s.id)] }
   }),
   reject: (ids: ReadonlyArray<string>) => desk.edit((e) => ({ ...e, settled: [...e.settled, ...ids] })),
+  /** Lets the model split long sentences, then reads the short ones with the ordinary reader. Stops when `going` says so. */
+  readLong: async (say: (s: string) => void, going: () => boolean) => {
+    await runtime.runPromise(Effect.flatMap(Words, (w) => w.load(say)))
+    const list = state.skipped, began = Date.now(), done: Array<Suggestion> = []
+    const keep = async () => { const ids = new Set(done.map((s) => s.id)); await desk.edit((e) => ({ ...e, proposed: [...e.proposed.filter((s) => !ids.has(s.id)), ...done] })) }
+    try {
+      for (const [i, s] of list.entries()) {
+        if (!going()) break
+        const left = i > 1 ? Math.ceil((Date.now() - began) / i * (list.length - i) / 60000) : 0
+        say(`Reading long sentences, ${i} of ${list.length}.${left ? ` About ${left} minute${left > 1 ? "s" : ""} left.` : ""}`)
+        const doc = state.docs.find((d) => d.id === s.doc); if (!doc) continue
+        const out = await runtime.runPromise(Effect.flatMap(Words, (w) => w.write(sentenceTurns(s.text), 250)))
+        done.push(fromRewrite(out, s, doc) ?? { ...s, facts: [] })
+      }
+    } finally { if (done.length) await keep() }
+    return { read: done.length, found: done.filter((s) => s.facts.length).length }
+  },
   settle: (id: string) => desk.edit((e) => ({ ...e, settled: [...e.settled, id] })),
   draw: (doc: string, d: Drawing) => desk.edit((e) => ({ ...e, drawings: { ...e.drawings, [doc]: d } })),
   remember: (k: string, v: string) => { put({ memory: { ...state.memory, [k]: v } }); void save() },
