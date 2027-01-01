@@ -5,7 +5,7 @@ import { distance } from "./names.ts"
 import { factFrom, type Project } from "./project.ts"
 import { plain, told as listed, understood, value as shown } from "./english.ts"
 import { ruleAce, ruleSaid } from "./ruling.ts"
-import { told } from "./telling.ts"
+import { isQuestion, told } from "./telling.ts"
 import { all, amount, convert, fmt, isGroup, mainUnit, plan, type Query, type Rule, type Vocab } from "./query.ts"
 import { mainTypes, nextFilters, type Suggestion } from "./suggest.ts"
 import { tidy } from "./tidy.ts"
@@ -237,7 +237,7 @@ const heard = (typed: string, text: string, ctx: Context, question: boolean): He
   } }
   if (!question) {
     const said = ruleSaid(text), firm = said && /^(if|when|whenever|every|any|all|each|(add |make |new |save )?(a |the |this )?rule)\b|\b(means?|counts? as|considered|treated as)\b/i.test(text.trim())
-    const t = told(typed, v, thingOf, ctx.here && (() => { const d = ctx.docs?.find((x) => x.id === ctx.here!.doc); return d && { thing: fileThing(d.name), src: ctx.here! } })(), (s) => { const f = fileOf(s), d = f && ctx.docs!.find((x) => x.id === f.doc); return f && d ? { thing: fileThing(d.name), src: f } : undefined })
+    const t = isQuestion(text) ? null : told(typed, v, thingOf, ctx.here && (() => { const d = ctx.docs?.find((x) => x.id === ctx.here!.doc); return d && { thing: fileThing(d.name), src: ctx.here! } })(), (s) => { const f = fileOf(s), d = f && ctx.docs!.find((x) => x.id === f.doc); return f && d ? { thing: fileThing(d.name), src: f } : undefined })
     if (said && (firm || !t)) {
       const when = said.when.replace(/\b(?:(?:does|do|did|has|have) not|cannot)(?: (?:have|got))?(?: an?| any)?\b/gi, "no"), r = interpret(when, v, ctx.project.phrases, ctx.project.alias, ctx.memory)
       const rules = r.kind === "query" && !r.skipped.length ? r.query.where.rules : r.kind === "filter" ? r.rules : [], flat = rules.filter((x): x is Rule => !isGroup(x)), fits = r.kind === "query" ? [r.query.via ?? r.query.find] : mainTypes(v).filter((x) => flat.every((q) => q.field === "quality" ? x.qualities.size : x.props.has(q.field))).map((x) => x.name)

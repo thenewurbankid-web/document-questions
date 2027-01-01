@@ -35,7 +35,7 @@ export const tidy = (text: string, v: Vocab): Tidy => {
     if (known) { if (a && w.length >= 5 && a.d <= 1 && !/s$/.test(w) !== !/s$/.test(a.word) === false && a.word[0] === w[0]) { read.push([raw, a.word]); return a.word } return raw }
     for (let i = 3; i <= w.length - 3; i++) { const x = w.slice(0, i), y = w.slice(i); if ((everyday.has(x) || words.has(x)) && (everyday.has(y) || words.has(y))) return `${x} ${y}` }
     const b = near(w, plain, max), n = near(w, names, 1)
-    if (b && (!a || b.d <= a.d) && !(n && n.d < b.d)) return b.word
+    if (b && (!a || b.d < a.d || b.d === a.d && a.word.length < 5) && !(n && n.d < b.d)) return b.word
     if (a && !(n && n.d < a.d)) { read.push([raw, a.word]); return a.word }
     return raw
   }).replace(/\b(more|less|greater|other|bigger|smaller|higher|lower) then\b/gi, "$1 than")

@@ -122,7 +122,7 @@ export const Chat = () => {
       setWaiting(undefined); const found = desk.find(t).hits.length > 0
       if (found || !h.close.length) { if (found) tool(["That isn't among the facts, so I looked through the files."]); await look(t) }
       else tool([h.why, "These questions are close to it:"], { ask: { slot: "suggest", text: "", options: h.close.map((c) => ({ label: c.text, value: c.query })) } })
-      if (gpu && !again && !wordsReady.get() && now().ctx.v.types.size) post({ from: "tool", lines: [], ai: { for: "question", text: t } })
+      if (gpu && !found && !again && !wordsReady.get() && now().ctx.v.types.size) post({ from: "tool", lines: [], ai: { for: "question", text: t } })
     }
   }
   const choose = async (o: Option, m?: Msg) => {

@@ -15,15 +15,31 @@ A GitHub Pages site is normally public. Keep your documents, and any facts expor
 2. Tables and "Label: value" lines become sentences in Attempto Controlled English (ACE). Header names become the properties. A *reading guide* (`public/guides/*.json`, or any `*.guide.json` you add) can describe a family of documents in more detail.
    Plain sentences ("Asha Rao sold plot 12 to Ravi Kumar on 3 March 2024.") become suggested facts, using compromise. They count only after you accept them.
 3. Attempto's own parser (APE) reads the sentences inside SWI-Prolog, compiled to WebAssembly. Prolog finds the matching records and the sentences behind each one. Counting and adding up is done on those records in plain code.
-4. The chat follows a fixed menu: count, total, list, look up, compare, gaps, add or fix a fact.
+4. You ask in the chat. Typing mistakes are repaired with everyday question words and the words your files use. Questions about records (count, total, list, group, look up, compare, what is missing) are answered by the rules. Anything else is looked up in the words of every file, and the chat shows the matching parts with a link to each.
+5. The chat can also change things: tell it a fact ("mark order 1002 as delivered"), or a rule ("orders with a price over 3000 are large"). It shows what it would save, and for a rule which records change. It saves only after a yes.
+
+Facts and rules are shown in plain English. "Show the strict ACE sentences" switches to what the reasoner reads.
+
+## The pages
+
+- **Home:** the chat in the middle, files beside it as cards.
+- **Chat:** the conversation on its own, with past chats and searches beside it. Files, tagging, facts and tables open inside it.
+- **A file:** tag any region or any words, give it a name and facts, and check what the columns of a table mean. Files with the same headings are then read the same way.
+- **More:** search with filters, a table, facts as cards with "group by", suggestions and doubts.
+
+Files, facts, chats and searches are kept in the browser's own storage. Add `?space=name` to the address to try something without touching them.
+
+Every form has labelled fields, so a browser assistant such as Claude in Chrome can fill them in. An assistant sends what it reads on the page to its own service.
 
 ## Optional AI models
 
 They need a browser with WebGPU (recent Chrome on a computer or a newer Android phone). Without it the buttons are replaced by a note, and everything else works. Model files come from Hugging Face and, for WebLLM, GitHub. They are kept in the browser until you remove them.
 
-- **Numbers on a picture** (Transformers.js, Qwen3.5 0.8B or 2B, 0.7 or 1.8 GB). After "Find outlines", the model reads the number in each outline. Numbers in a row usually go up or down by one, so a row is filled in only when one count clearly fits the readings. Other outlines stay open and show what the model read.
+- **Numbers on a picture** (Transformers.js, Qwen3.5 0.8B or 2B, 0.7 or 1.8 GB). After "Find shapes", the model reads the number in each outline. Numbers in a row usually go up or down by one, so a row is filled in only when one count clearly fits the readings. Other outlines stay open and show what the model read.
 - **Long sentences** (WebLLM, Qwen3.5 2B, 1.1 GB). The model splits a long sentence into short ones. Short sentences with a name or number that is not in the original are dropped. The ordinary sentence reader turns the rest into suggestions to accept, fix or reject.
 - **Questions in your own words** (the same WebLLM model). When the chat can't read a question, the model picks the plain question that means the same. You confirm it, and the rules work out the answer.
+- **Answers from the files** (the same model). The model reads only the parts the search found. Each line must name its part, and a line with a name or number that is not in that part is dropped.
+- **Rules and column names** (the same model). The model picks which records a rule means from a list made of your own fields, or suggests plain names for the columns. You confirm both.
 
 Sizes need no model: type the sizes written on the picture, such as "30 x 40, 40 x 40", and each outline gets the nearest one.
 

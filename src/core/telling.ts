@@ -11,6 +11,8 @@ import type { Fact, Src } from "./types.ts"
 /** Something the person states in the chat, as facts that wait for a yes. */
 export interface Told { readonly facts: ReadonlyArray<Fact>; /** Read from a whole sentence, which could also be a loosely worded question. */ readonly loose: boolean; /** Stored facts that say the opposite. */ readonly against: ReadonlyArray<Fact> }
 const asks = /^(what|which|who|whom|whose|how|where|when|why|is|are|was|were|do|does|did|list|show|count|find|give|total|compare|can|could|if)\b|\?\s*$/i
+/** Looks at the repaired wording, so that "waht is" counts as a question too. */
+export const isQuestion = (s: string) => asks.test(s.trim())
 export const notes = /^(?:please )?(?:note|remember|save|record|write down|add)(?: (?:that|this|the fact that|down that|a note that|a fact that))\s*[:,]?\s+|^(?:note|remember|fact)\s*:\s*/i
 /** One word for what something is: a describing word becomes a quality, anything else a kind of thing. */
 const kindOf = (word: string, v: Vocab, article: boolean): "type" | "quality" => {
