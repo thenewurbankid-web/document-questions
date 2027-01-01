@@ -10,6 +10,8 @@ import { backed, fromRewrite, question, questionGrammar } from "../src/core/rewr
 import { readProse } from "../src/core/prose.ts"
 import { run, vocab } from "../src/core/query.ts"
 import { suggestions } from "../src/core/suggest.ts"
+import { columnsOf } from "../src/core/mapping.ts"
+import { columnNames } from "../src/core/rewrite.ts"
 import { plain } from "../src/core/english.ts"
 import { conditions } from "../src/core/ruling.ts"
 import { cited, passages, searcher } from "../src/core/sources.ts"
@@ -71,4 +73,8 @@ const lease = { ...say("The lease runs for three years. The rent is Rs 12,000 a 
 assert.equal(found("who gets the rennt").hits[0]?.src?.doc, "lease"); assert.equal(found("zebra").hits.length, 0); assert.equal(found("copper wire").hits.length, 2)
 const hits = found("rent").hits
 assert.equal(cited("[1] The rent of Rs 12,000 a month is paid to Asha Rao.", hits, "who gets the rent").length, 1); assert.equal(cited("[1] The rent of Rs 15,000 is paid to Asha Rao.\n[1] The rent is paid to Ravi Kumar.\n[9] Yes.", hits, "who gets the rent").length, 0)
+// What the person settles about the columns of one file holds for every file with the same headings.
+const key = columnsOf(docs[0]!)[0]!.key, renamed = build(docs, [], { ...noEdits, columns: { [key]: { type: "sale", names: { Item: "product", Quantity: "" } } } }).sentences.map((x) => x.text)
+assert.ok(renamed.includes("Order-1001 is a sale.") && renamed.includes("Steel-Bolts is a product of Order-1001.") && !renamed.some((x) => / quantity of /.test(x)))
+assert.deepEqual(columnNames("row = order\n1 = order number\n2 = customer", 2), { type: "order", names: ["order number", "customer"] })
 console.log(`${checks.length + typed.length} questions, ${rules.length} rules and ${project.sentences.length} sentences are right`)

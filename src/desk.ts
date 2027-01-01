@@ -86,8 +86,10 @@ export const desk = {
     }))
     void awake?.release()
     if (Exit.isFailure(r)) { put({ busy: "", errors: [failed(r.cause)] }); return }
+    const fresh = r.value.docs.map((d) => d.doc.id)
     put({ own: [...state.own, ...r.value.guides], errors: r.value.errors.map((e) => `${e.file}: ${e.message}`) })
     await rebuild()
+    window.dispatchEvent(new CustomEvent("files-added", { detail: fresh }))
   },
   remove: async (id: string) => { blobs.delete(id); await runtime.runPromise(Effect.gen(function* () { yield* (yield* Store).drop(id) })); put({ docs: state.docs.filter((d) => d.id !== id), ...(state.open?.doc === id ? { open: undefined, view: "files" as const } : {}) }); await rebuild() },
   clear: async () => { for (const d of state.docs) await runtime.runPromise(Effect.gen(function* () { yield* (yield* Store).drop(d.id) })); blobs.clear(); put({ docs: [], own: [], edits: noEdits, memory: {}, standing: [], open: undefined, view: "ask", errors: [] }); desk.clearPast(); await rebuild() },

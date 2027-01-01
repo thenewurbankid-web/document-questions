@@ -1,5 +1,5 @@
 import { dictionary, factAce, noun, properName, reserved, valueAce, wordsOf } from "./ace.ts"
-import { coverage, isoDate, mapDoc, type Mapped, measure } from "./mapping.ts"
+import { type Columns, coverage, isoDate, mapDoc, type Mapped, measure } from "./mapping.ts"
 import { matchNames } from "./names.ts"
 import { forms } from "./prose.ts"
 import { pageText } from "./text.ts"
@@ -13,13 +13,14 @@ export interface Edits {
   readonly same: ReadonlyArray<readonly [string, string]>
   readonly apart: ReadonlyArray<string>
   readonly types: Readonly<Record<string, string>>
+  readonly columns: Readonly<Record<string, Columns>>
   readonly settled: ReadonlyArray<string>
   readonly ignored: ReadonlyArray<Src>
   readonly drawings: Readonly<Record<string, Drawing>>
   /** What the optional model made of long sentences. An entry without facts was tried and gave nothing. */
   readonly proposed: ReadonlyArray<Suggestion>
 }
-export const noEdits: Edits = { added: [], removed: [], same: [], apart: [], types: {}, settled: [], ignored: [], drawings: {}, proposed: [] }
+export const noEdits: Edits = { added: [], removed: [], same: [], apart: [], types: {}, columns: {}, settled: [], ignored: [], drawings: {}, proposed: [] }
 
 export interface Project {
   readonly sentences: ReadonlyArray<Sentence>
@@ -41,7 +42,7 @@ export const build = (docs: ReadonlyArray<Doc>, guides: ReadonlyArray<Guide>, ed
     const first = seen.get(key)
     if (first) { copies.set(d.id, first.id); continue }
     seen.set(key, d)
-    const m = mapDoc(d, guides, edits.types[d.id] ? { type: edits.types[d.id]! } : {})
+    const m = mapDoc(d, guides, { columns: edits.columns, ...(edits.types[d.id] ? { type: edits.types[d.id]! } : {}) })
     mapped.set(d.id, m); doubts.push(...m.doubts); if (m.guide) guideOf.set(d.id, m.guide)
     for (const p of m.nameProps) nameProps.add(p)
   }

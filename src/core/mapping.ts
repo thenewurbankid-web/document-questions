@@ -143,7 +143,14 @@ export const applyGuide = (doc: Doc, g: Guide): Mapped => {
 const yes = /^(yes|y|true)$/i, yesNo = /^(yes|y|true|no|n|false)$/i
 const idHeader = /^(.*?)[\s_.-]*(no|number|num|id|code|ref|reference|#)\.?$/i
 /** Without a guide: the header row names the properties, and the values decide whether they are numbers, dates, names or text. */
-export const applyLayout = (doc: Doc, settings: { type?: string } = {}): Mapped => {
+export interface Columns { readonly type: string; /** What a heading stands for. An empty name leaves the column out. */ readonly names: Readonly<Record<string, string>> }
+export interface Settings { readonly type?: string; readonly columns?: Readonly<Record<string, Columns>> }
+const headsOf = (t: { readonly header: ReadonlyArray<string> }) => t.header.map((h) => h.replace(/\s+/g, " ").trim())
+/** Files with the same headings are the same type of document, so they share what was settled about the columns. */
+export const columnKey = (heads: ReadonlyArray<string>) => heads.join(" | ").toLowerCase()
+/** The tables of a file with their headings and a few values, to check what each column means. */
+export const columnsOf = (doc: Doc) => doc.kind === "ace" ? [] : stitch(doc).filter((t) => t.rows.length).map((t) => { const heads = headsOf(t); return { key: columnKey(heads), heads, samples: heads.map((_, c) => [...new Set(t.rows.map((r) => linesText(doc.pages[r.page]!, r.cells[c] ?? null, () => " ").s.trim()).filter(Boolean))].slice(0, 3)) } }).filter((t) => t.heads.filter(Boolean).length > 1)
+export const applyLayout = (doc: Doc, settings: Settings = {}): Mapped => {
   const facts: Array<Fact> = [], doubts: Array<Doubt> = [], ignored: Array<Src> = [], nameProps = new Set<string>()
   const base = doc.name.replace(/\.\w+$/, ""), whole = properName(base)
   const tables = stitch(doc)
@@ -152,15 +159,16 @@ export const applyLayout = (doc: Doc, settings: { type?: string } = {}): Mapped 
     const rows = t.rows.filter((r) => r.cells.filter((c) => c?.length).length >= Math.min(2, r.cells.length))
     if (!rows.length) return
     ignored.push(...t.headerSrc)
-    const heads = t.header.map((h) => h.replace(/\s+/g, " ").trim())
+    const heads = headsOf(t), set = settings.columns?.[columnKey(heads)]
     const colVals = heads.map((_, c) => rows.map((r) => at(r, c)).filter(Boolean))
     const unique = (c: number) => colVals[c]!.length === rows.length && new Set(colVals[c]).size === rows.length
     let key = heads.findIndex((h, c) => idHeader.test(h) && !/^(s|sl|sr|serial)?[\s.]*(no|number|#)\.?$/i.test(h) && unique(c))
     if (key < 0) key = heads.findIndex((h, c) => /name|title/i.test(h) && unique(c))
     if (key < 0) key = heads.findIndex((_, c) => unique(c) && colVals[c]!.every((v) => numberOf(v) === null && !isoDate(v) && v.length < 60))
     const named = key >= 0 ? idHeader.exec(heads[key]!)?.[1] || /^(.+?)[\s_-]*name$/i.exec(heads[key]!)?.[1] : undefined
-    const type = settings.type ? noun(settings.type) : singular(noun(named || base.replace(/[\d_()-]+/g, " ").trim().split(/\s+/).pop() || "record"))
-    if (!settings.type && !named) doubts.push({ id: `type:${doc.id}:${tn}`, kind: "type", doc: doc.id, a: type, text: `What is each row in ${doc.name}? I called it "${type}".`, src: t.headerSrc[0] })
+    // Records keep the name they had, so facts added about them still fit after the columns are settled.
+    const first = singular(noun(named || base.replace(/[\d_()-]+/g, " ").trim().split(/\s+/).pop() || "record")), type = settings.type ? noun(settings.type) : set?.type ? noun(set.type) : first
+    if (!settings.type && !set && !named) doubts.push({ id: `type:${doc.id}:${tn}`, kind: "type", doc: doc.id, a: type, text: `What is each row in ${doc.name}? I called it "${type}".`, src: t.headerSrc[0] })
     const kinds = heads.map((_, c): Field["kind"] => {
       const v = colVals[c]!, most = (f: (s: string) => boolean) => v.length > 0 && v.filter(f).length >= v.length * 0.8
       return most((s) => isoDate(s) !== null) ? "date" : most((s) => measure(s) !== null) && !idHeader.test(heads[c]!) ? "num" : most((s) => s.split(/\s+/).length <= 5 && s.length <= 45) ? "name" : "text"
@@ -168,11 +176,12 @@ export const applyLayout = (doc: Doc, settings: { type?: string } = {}): Mapped 
     rows.forEach((r, rn) => {
       const src = (c: number): Src => ({ doc: doc.id, page: r.page, words: (r.cells[c] ?? []).flat() })
       const k = key >= 0 ? at(r, key) : String(rn + 1)
-      const thing = key >= 0 && !/^\d/.test(k) ? properName(k) : properName(k, properName(type))
+      const thing = key >= 0 && !/^\d/.test(k) ? properName(k) : properName(k, properName(settings.type ? type : first))
       facts.push({ thing, property: "type", value: { k: "name", v: type }, src: key >= 0 ? [src(key)] : [], by: "layout" })
       heads.forEach((h, c) => {
         const s = at(r, c); if (!s || c === key || !h) return
-        const property = noun(h), hu = /\(([^)]+)\)\s*$/.exec(h)?.[1]
+        if (set?.names[h] === "") { ignored.push(src(c)); return }
+        const property = noun(set?.names[h] ?? h), hu = /\(([^)]+)\)\s*$/.exec(h)?.[1]
         let v: Val | null = kinds[c] === "date" ? (isoDate(s) ? { k: "text", v: isoDate(s)! } : null) : kinds[c] === "num" ? measure(s) : kinds[c] === "name" ? { k: "name", v: properName(s, /^\d/.test(s) ? properName(singular(property)) : "") } : { k: "text", v: s }
         if (v?.k === "name" && reserved(s)) v = { k: "text", v: s }
         // A yes/no column says whether something holds: "Order-1001 is delivered."
@@ -202,7 +211,7 @@ export const applyLayout = (doc: Doc, settings: { type?: string } = {}): Mapped 
   return { facts, doubts, ignored, nameProps }
 }
 
-export const mapDoc = (doc: Doc, guides: ReadonlyArray<Guide>, settings?: { type?: string }): Mapped => {
+export const mapDoc = (doc: Doc, guides: ReadonlyArray<Guide>, settings?: Settings): Mapped => {
   if (doc.kind === "ace") return { facts: [], doubts: [], ignored: [], nameProps: new Set() }
   const head = doc.pages.slice(0, 1).map(pageText).join("\n")
   const g = guides.find((g) => new RegExp(g.match, "i").test(head))

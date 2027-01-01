@@ -7,6 +7,8 @@ import { conditions, ruleGrammar, ruleTurns } from "../core/ruling.ts"
 import { answerGrammar, answerTurns, type Cited, cited, type Passage } from "../core/sources.ts"
 import type { Turn } from "../core/rewrite.ts"
 import type { PastSearch } from "../services.ts"
+import { columnsOf } from "../core/mapping.ts"
+import { ColumnForm } from "./Columns.tsx"
 import { type At, InlineFile } from "./FileView.tsx"
 import { History } from "./History.tsx"
 import { Doubts, Facts, FilesPane, TableView } from "./Panels.tsx"
@@ -19,7 +21,7 @@ import { canRunModels, runtime, Words, wordModel, wordsReady } from "../services
 import { Effect } from "effect"
 import { Result, SideBySide } from "./Answer.tsx"
 
-interface Msg { readonly id: number; readonly from: "you" | "tool"; readonly lines: ReadonlyArray<string>; readonly ask?: Ask; readonly answered?: Answered; readonly side?: Side; readonly menu?: boolean; /** Something the rules could not do alone, which the model may help with. */ readonly ai?: { readonly for: "question" | "rule" | "answer"; readonly text: string; readonly slots?: Slots }; readonly file?: At; readonly panel?: Panel; readonly found?: { readonly list: ReadonlyArray<Passage>; readonly words: ReadonlyArray<string> }; readonly cites?: ReadonlyArray<Cited>; readonly code?: string }
+interface Msg { readonly id: number; readonly from: "you" | "tool"; readonly lines: ReadonlyArray<string>; readonly ask?: Ask; readonly answered?: Answered; readonly side?: Side; readonly menu?: boolean; /** Something the rules could not do alone, which the model may help with. */ readonly ai?: { readonly for: "question" | "rule" | "answer"; readonly text: string; readonly slots?: Slots }; readonly file?: At; readonly panel?: Panel; readonly found?: { readonly list: ReadonlyArray<Passage>; readonly words: ReadonlyArray<string> }; readonly cites?: ReadonlyArray<Cited>; readonly code?: string; /** A file whose columns are worth checking. */ readonly columns?: string }
 type Waiting = { readonly flow: FlowId; readonly slots: Slots; readonly ask: Ask } | { readonly clarify: string; readonly key: string; readonly text: string; readonly ask: Ask }
 let id = 0
 /** Something changed elsewhere that the conversation should show. */
@@ -161,7 +163,10 @@ export const Chat = () => {
   }
   const start = (flow: FlowId, label: string) => { post({ from: "you", lines: [label] }); void go(flow, {}) }
   const live = useRef({ fresh, reopen, go, post }); live.current = { fresh, reopen, go, post }
-  useEffect(() => { const off = [on("new-chat", () => live.current.fresh()), on("open-chat", (x: string) => void live.current.reopen(x)), on("show-file", (x: At) => live.current.post({ from: "tool", lines: [], file: x })),
+  useEffect(() => { const off = [on("new-chat", () => live.current.fresh()), on("open-chat", (x: string) => void live.current.reopen(x)), on("files-added", (ids: ReadonlyArray<string>) => {
+      const s = now(), d = s.docs.find((d) => ids.includes(d.id) && !s.project.guideOf.has(d.id) && !s.project.copies.has(d.id) && columnsOf(d).some((t) => !s.edits.columns[t.key]))
+      if (d) { const t = columnsOf(d)[0]!, type = s.project.sentences.find((x) => / is an? [\w-]+\.$/.test(x.text) && x.src.some((y) => y.doc === d.id))?.text.replace(/^.* (\S+)\.$/, "$1") ?? "record"; live.current.post({ from: "tool", lines: [`I read each row of ${d.name} as ${/^[aeiou]/.test(type) ? "an" : "a"} ${readable(type)}, with these columns: ${t.heads.filter(Boolean).join(", ")}.`], columns: d.id }) }
+    }), on("show-file", (x: At) => live.current.post({ from: "tool", lines: [], file: x })),
     on("search-again", (x: PastSearch) => { if (x.query) { handed.query = x.query; desk.show("search") } else { live.current.post({ from: "you", lines: [x.text] }); void live.current.go("find", { text: x.text }) } })]; return () => off.forEach((f) => f()) }, [])
   useEffect(() => { const f = (e: Event) => { desk.showChat(); const thing = (e as CustomEvent<string>).detail; post({ from: "you", lines: [`Look up ${readable(thing)}`] }); void live.current.go("lookup", { thing }) }; window.addEventListener("lookup", f); return () => window.removeEventListener("lookup", f) }, [])
   const asks = waiting ? [] : ctx.suggest(text, text.trim() ? 4 : 5), ask = (x: (typeof asks)[number]) => { setText(""); post({ from: "you", lines: [x.text] }); void go(...fromQuery(x.query)) }, off = working || !!busy
@@ -172,11 +177,12 @@ export const Chat = () => {
     {view === "chat" && <div className="chatbar"><button className="link" onClick={() => setPast(!past)}>{past ? "Back to the chat" : "Past chats and searches"}</button><button className="link" onClick={fresh}>New chat</button></div>}{view === "chat" && past && <div className="pastbox"><History done={() => setPast(false)} /></div>}
     <div className="log" onScroll={(e) => { if (e.currentTarget.clientHeight) place.current = e.currentTarget.scrollTop }}>{log.filter((m) => !m.ai || (m.id === log.at(-1)?.id && !working)).map((m) => <div key={m.id} className={`msg ${m.from}`}>
       {m.lines.map((l, i) => <p key={i}>{l}</p>)}
-      {m.id === 0 && log.length === 1 && <div className="examples">{ctx.suggest("", 5).map((x) => <button key={x.text} disabled={off} onClick={() => ask(x)}>{x.text}</button>)}</div>}
+      {m.id === 0 && !log.some((x) => x.from === "you") && <div className="examples">{ctx.suggest("", 5).map((x) => <button key={x.text} disabled={off} onClick={() => ask(x)}>{x.text}</button>)}</div>}
       {m.menu && <div className="menu">{menu.map((x) => <button key={x.id} disabled={working || !!busy || (!ctx.v.types.size && x.id !== "edit")} onClick={() => start(x.id, x.label)}><b>{x.label}</b><span>{x.hint}</span></button>)}</div>}
       {m.ask && <Options ask={m.ask} live={(m.id === last?.id || m.ask.slot === "suggest") && !working} pick={(o) => void choose(o, m)} />}
       {m.ai && <div className="options"><button onClick={() => { const a = m.ai!; setWaiting(undefined); void (a.for === "question" ? reword(a.text) : a.for === "rule" ? means(a.text, a.slots!) : look(a.text, true)) }}>{{ question: "Let an AI model work out what I mean", rule: "Let an AI model work out which records I mean", answer: "Let an AI model read these parts and answer" }[m.ai.for]}<span>{wordsReady.get() ? "Runs in this browser." : `${wordModel.gb} GB download, once. Runs in this browser.`}</span></button></div>}
       {m.cites && <Cites list={m.cites} />}{m.found && <Passages list={m.found.list} words={m.found.words} />}
+      {m.columns && docs.some((d) => d.id === m.columns) && (m.id === last?.id || again.has(m.id)) && <details><summary>Check what the columns mean</summary><ColumnForm doc={docs.find((d) => d.id === m.columns)!} /></details>}
       {m.code && <details><summary>The strict ACE version</summary><code>{m.code}</code></details>}
       {m.file && (shown.has(m.id) ? <InlineFile src={m.file} /> : <button onClick={() => setAgain((x) => new Set(x).add(m.id))}>Show {nameOf(m.file.doc)} again</button>)}
       {m.panel && <div className="inline panel">{m.panel === "facts" ? <Facts /> : m.panel === "table" ? <TableView /> : m.panel === "suggested" ? <Suggested /> : m.panel === "doubts" ? <Doubts /> : <FilesPane />}</div>}

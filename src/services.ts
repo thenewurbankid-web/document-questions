@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import { unzipSync } from "fflate"
-import { del, get, set } from "idb-keyval"
+import { createStore, del as del0, get as get0, set as set0 } from "idb-keyval"
 import mammoth from "mammoth"
 import Papa from "papaparse"
 import * as pdfjs from "pdfjs-dist"
@@ -154,6 +154,9 @@ export class Files extends Context.Service<Files, {
 }
 
 export interface Saved { readonly docs: ReadonlyArray<Doc>; readonly guides: ReadonlyArray<Guide>; readonly edits: Edits; readonly memory: Record<string, string>; readonly standing: ReadonlyArray<Rule> }
+/** Opening the page with ?space=name keeps its files and facts apart from the usual ones, for trying things out. */
+const space = new URLSearchParams(location.search).get("space")?.replace(/\W/g, ""), box = space ? createStore(`space-${space}`, "keyval") : undefined
+const get = <A>(k: string) => get0<A>(k, box), set = (k: string, v: unknown) => set0(k, v, box), del = (k: string) => del0(k, box)
 /** Earlier chats, with enough of their words to search them, and earlier searches. */
 export interface PastChat { readonly id: string; readonly title: string; readonly at: number; readonly text: string }
 /** A search without a query looked through the words of the files. */

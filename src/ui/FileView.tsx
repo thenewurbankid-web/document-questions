@@ -7,6 +7,8 @@ import { desk, useDesk } from "../desk.ts"
 import { type PictureModel, pdfjs } from "../services.ts"
 import { Actions, askAbout, crop, readPart, TagForm, WithAI } from "./Tag.tsx"
 import { Picture } from "./Picture.tsx"
+import { columnsOf } from "../core/mapping.ts"
+import { ColumnForm } from "./Columns.tsx"
 import { Said } from "./Said.tsx"
 import { SuggestionCard } from "./Suggested.tsx"
 
@@ -29,7 +31,7 @@ const none: Drawing = { marks: [] }
 const boxPoints = (x0: number, y0: number, x1: number, y1: number): Mark["points"] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 const bounds = (p: Mark["points"]) => { const a = p.map((q) => q[0]), b = p.map((q) => q[1]), x = Math.min(...a), y = Math.min(...b); return { x, y, w: Math.max(...a) - x, h: Math.max(...b) - y } }
 const Reader = ({ doc, pageNo, hot, shape, sentences, tagging, go }: { tagging: boolean; go: (page: number) => void; shape: string | undefined; doc: Doc; pageNo: number; hot: ReadonlyArray<number>; sentences: ReadonlyArray<Sentence> }) => {
-  const { project, suggested, edits } = useDesk(), drawing = edits.drawings[doc.id] ?? none, [tag, setTag] = useState<Mark | undefined>(drawing.marks.find((m) => m.id === shape)), [mode, setMode] = useState<"menu" | "read" | "tag">(tagging ? "tag" : "menu"), [msg, setMsg] = useState(""), [found, setFound] = useState(0), page = doc.pages[pageNo]!, cover = project.cover.get(doc.id), [sel, setSel] = useState<ReadonlySet<number>>(new Set(hot)), body = useRef<HTMLDivElement>(null), start = useRef<[number, number]>(undefined), [zoom, setZoom] = useState(hot.length && matchMedia("(max-width: 900px)").matches ? 1.9 : 1), [drag, setDrag] = useState<[number, number, number, number]>()
+  const { project, suggested, edits } = useDesk(), drawing = edits.drawings[doc.id] ?? none, [tag, setTag] = useState<Mark | undefined>(drawing.marks.find((m) => m.id === shape)), [mode, setMode] = useState<"menu" | "read" | "tag" | "columns">(tagging ? "tag" : "menu"), [msg, setMsg] = useState(""), [found, setFound] = useState(0), page = doc.pages[pageNo]!, cover = project.cover.get(doc.id), [sel, setSel] = useState<ReadonlySet<number>>(new Set(hot)), body = useRef<HTMLDivElement>(null), start = useRef<[number, number]>(undefined), [zoom, setZoom] = useState(hot.length && matchMedia("(max-width: 900px)").matches ? 1.9 : 1), [drag, setDrag] = useState<[number, number, number, number]>()
   useEffect(() => { const m = drawing.marks.find((x) => x.id === shape); if (m) setTag(m) }, [shape])
   const save = (marks: ReadonlyArray<Mark>) => void desk.draw(doc.id, { ...drawing, marks }), blankTag = (points: Mark["points"], words: ReadonlyArray<number>): Mark => ({ id: crypto.randomUUID(), points, name: "", kind: "", facts: [], page: pageNo, words: [...words].sort((a, b) => a - b) })
   const tagWords = (ws: ReadonlySet<number>) => { if (!ws.size) return; const b = [...ws].map((i) => page.words[i]!); setTag(blankTag(page.layout === "fixed" ? boxPoints(Math.min(...b.map((w) => w.x)), Math.min(...b.map((w) => w.y)), Math.max(...b.map((w) => w.x + w.w)), Math.max(...b.map((w) => w.y + w.h))) : [], [...ws])) }
@@ -38,6 +40,7 @@ const Reader = ({ doc, pageNo, hot, shape, sentences, tagging, go }: { tagging: 
     const img = part({ x: 0, y: 0, w: page.w, h: page.h }, 1280); if (!img) { setMsg("The page is still loading. Try again in a moment."); return }
     try { const list = fromReading(await readPart(m, img, setMsg), doc, pageNo, crypto.randomUUID().slice(0, 6)); if (list.length) { await desk.propose(list); setMsg(""); setFound(list.length) } else setMsg("The AI found nothing it could turn into facts. Try tagging one region and reading that.") } catch (e) { setMsg(`The AI model could not run: ${(e as Error).message}`) }
   }
+  const tables = useMemo(() => !project.guideOf.has(doc.id) && columnsOf(doc).length > 0, [doc, project])
   const to = (x: typeof mode) => { setMode(x); setTag(undefined); setSel(new Set()); setMsg(""); setFound(0) }
   const used = cover?.used[pageNo], ignored = cover?.ignored[pageNo], hotSet = useMemo(() => new Set(hot), [hot])
   useEffect(() => { setSel(new Set(hot)); setTimeout(() => (() => { const b = body.current, h = b?.querySelector(".hot"); if (b && h) { const x = h.getBoundingClientRect(), y = b.getBoundingClientRect(); b.scrollBy(x.left - y.left - y.width / 2, x.top - y.top - y.height / 2) } })(), 60) }, [hot])
@@ -64,9 +67,10 @@ const Reader = ({ doc, pageNo, hot, shape, sentences, tagging, go }: { tagging: 
       {found > 0 && <p className="note" role="status">{found} suggestion{found > 1 ? "s" : ""} to check. Nothing counts until you accept it. <button className="link" onClick={() => desk.show("suggested")}>Check them now</button></p>}
       {tag ? <TagForm key={tag.id} mark={tag} {...(fixed && tag.points.length ? { picture: () => part(bounds(tag.points), 1024) } : {})} onSave={(x) => { save([...drawing.marks.filter((m) => m.id !== tag.id), { ...tag, ...x }]); setTag(undefined); setSel(new Set()); setMsg(`${x.name} is saved to your facts.`) }} onDelete={() => { save(drawing.marks.filter((m) => m.id !== tag.id)); setTag(undefined) }}>{tag.words && tag.words.length > 0 && <p className="quote">{tag.words.map((i) => page.words[i]?.t ?? "").join(" ").slice(0, 300)}</p>}</TagForm>
         : mode === "read" ? <WithAI label="Read this page" run={whole} />
+        : mode === "columns" ? <ColumnForm doc={doc} />
         : mode === "tag" && !sel.size ? <p>{fixed ? "Drag a box around any part of the page, or click a tag to change it." : "Select the words you want to tag."}</p>
         : sel.size ? <>{mode === "tag" ? <button className="primary" onClick={() => tagWords(sel)}>Tag these words</button> : <button onClick={() => tagWords(sel)}>Tag these words</button>}<Selection doc={doc} page={pageNo} sel={sel} sentences={sentences} clear={() => setSel(new Set())} /></>
-        : <><Actions list={[{ id: "tag", label: "Tag a region", hint: "Mark any part, name it and add its facts", go: () => to("tag") }, ...(fixed ? [{ id: "read", label: "Read this page with AI", hint: "For scans and handwriting. Turns it into facts to check", go: () => to("read") }] : []), ...(hints.size ? [{ id: "check", label: "Check suggested facts", hint: `From ${hints.size} words on this page`, go: () => desk.show("suggested") }] : []), askAbout()]} />
+        : <><Actions list={[{ id: "tag", label: "Tag a region", hint: "Mark any part, name it and add its facts", go: () => to("tag") }, ...(fixed ? [{ id: "read", label: "Read this page with AI", hint: "For scans and handwriting. Turns it into facts to check", go: () => to("read") }] : []), ...(hints.size ? [{ id: "check", label: "Check suggested facts", hint: `From ${hints.size} words on this page`, go: () => desk.show("suggested") }] : []), ...(tables ? [{ id: "columns", label: "Check the columns", hint: "What each row and column means", go: () => to("columns") }] : []), askAbout()]} />
           <p className="dim">You can also {fixed ? "tap words, or drag across them," : "click or select words"} to see or change their facts.</p>
           {!fixed && drawing.marks.filter((m) => (m.page ?? 0) === pageNo).map((m) => <p key={m.id}><button className="link" onClick={() => { setSel(new Set(m.words ?? [])); setTag(m) }}>{m.name}</button> <span className="dim">{m.kind}</span></p>)}</>}</div></div></div>
 }
