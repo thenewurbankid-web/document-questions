@@ -276,7 +276,7 @@ const heard = (typed: string, text: string, ctx: Context, question: boolean): He
   const look = /^(?:(?:look ?up|show|open|about|what is|who is|tell me about|find|give|get)\s+)?(?:me\s+)?(?:the\s+|details (?:of|about|for)\s+)*(.+)$/.exec(low)![1]!, m = matcher(all_)(look)
   if (m.exact) return { kind: "flow", flow: "lookup", slots: { thing: m.exact.value } }
   if (m.close.length === 1 && !m.weak && /^look ?up\b/.test(low)) return { kind: "flow", flow: "lookup", slots: { thing: m.close[0]!.value } }
-  if (/^(look ?up|open|tell me about|who is)\b/.test(low)) return m.close.length ? { kind: "clarify", ask: "Which one do you mean?", key: "lookup", options: m.close } : { kind: "none", why: `I couldn't find anything called "${look}".`, close: ctx.suggest(look, 3) }
+  if (/^(look ?up|open|tell me about|who is)\b/.test(low)) return m.close.length ? { kind: "clarify", ask: "Which one do you mean?", key: "lookup", options: [...m.close, ...(m.weak ? [o("None of these", "")] : [])] } : { kind: "none", why: `I couldn't find anything called "${look}".`, close: ctx.suggest(look, 3) }
   const r = interpret(text, v, ctx.project.phrases, ctx.project.alias, ctx.memory)
   if (r.kind === "filter") return { kind: "keep", rules: r.rules }
   if (r.kind === "clarify") return { kind: "clarify", ask: r.ask, key: r.choices[0]?.key ?? "", options: r.choices.map((c) => o(c.label, c.value)) }

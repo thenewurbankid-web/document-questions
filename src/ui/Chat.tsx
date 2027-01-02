@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { plural, readable } from "../core/ace.ts"
 import { type Action, anything, type Ask, fill, type FlowId, grouped, hear, menu, next, type Panel, type Slots } from "../core/flows.ts"
 import { matcher, type Option } from "../core/fuzzy.ts"
+import { isQuestion } from "../core/telling.ts"
 import { plain, say } from "../core/english.ts"
 import { conditions, ruleGrammar, ruleTurns } from "../core/ruling.ts"
 import { answerGrammar, answerTurns, type Cited, cited, otherWords, type Passage, together, wordGrammar, wordsIn, wordTurns } from "../core/sources.ts"
@@ -22,7 +23,7 @@ import { canRunModels, lookUp, runtime, Words, wordModel, wordsReady } from "../
 import { Effect } from "effect"
 import { Result, SideBySide } from "./Answer.tsx"
 
-interface Msg { readonly id: number; readonly from: "you" | "tool"; readonly lines: ReadonlyArray<string>; readonly ask?: Ask; readonly answered?: Answered; readonly side?: Side; readonly menu?: boolean; /** Something the rules could not do alone, which the model may help with. */ readonly ai?: { readonly for: "question" | "rule" | "answer"; readonly text: string; readonly slots?: Slots }; readonly file?: At; readonly panel?: Panel; readonly found?: { readonly list: ReadonlyArray<Passage>; readonly words: ReadonlyArray<string> }; readonly cites?: ReadonlyArray<Cited>; readonly code?: string; /** A question the files leave open, which may be answered from elsewhere. */ readonly outside?: { readonly text: string; readonly tried: boolean }; readonly web?: ReadonlyArray<Article>; /** Where an answer comes from when it is not from the files. */ readonly apart?: string; /** A file whose columns are worth checking. */ readonly columns?: string }
+interface Msg { readonly id: number; readonly from: "you" | "tool"; readonly lines: ReadonlyArray<string>; readonly ask?: Ask; readonly answered?: Answered; readonly side?: Side; readonly menu?: boolean; /** Something the rules could not do alone, which the model may help with. */ readonly ai?: { readonly for: "question" | "rule" | "answer"; readonly text: string; readonly slots?: Slots }; readonly file?: At; readonly panel?: Panel; readonly found?: { readonly list: ReadonlyArray<Passage>; readonly words: ReadonlyArray<string> }; readonly cites?: ReadonlyArray<Cited>; readonly code?: string; /** A question the files leave open, which may be answered from elsewhere. */ readonly outside?: string; readonly web?: ReadonlyArray<Article>; /** Where an answer comes from when it is not from the files. */ readonly apart?: string; /** A file whose columns are worth checking. */ readonly columns?: string }
 type Waiting = { readonly flow: FlowId; readonly slots: Slots; readonly ask: Ask } | { readonly clarify: string; readonly key: string; readonly text: string; readonly ask: Ask }
 let id = 0
 const plainWords = (t: string) => wordsIn(t).join(" ") || t
@@ -56,7 +57,7 @@ export const Chat = () => {
       if (a.do === "doubts") { if (now().view === "chat") tool([], { panel: "doubts" }); else desk.show("doubts") }
       if (a.do === "save") { await desk.addFacts(a.facts, a.replaces); tool([now().rejected.size ? "I saved it, but the reasoner can't read some sentences. They are at the top of the Facts page, under All sentences." : "Done, that is saved. My answers use it from now on."]) }
       if (a.do === "group") { const r = await answer({ ...a.query, want: "list" }), g = grouped(a.query, a.by, r.things.map((t) => t.name), now().ctx.v); tool([], { side: { title: "", ...g, sources: r.sources } }) }
-      if (a.do === "search") await look(a.text)
+      if (a.do === "search") await look(a.text, isQuestion(a.text) ? undefined : false)
       if (a.do === "file") { const s = { ...a.src, tag: a.tag }; if (now().view === "chat") { tool([a.tag ? `Here is ${nameOf(s.doc)}. Mark the part you mean, then name it and add its facts.` : `Here is ${nameOf(s.doc)}.`], { file: s }) } else desk.openSrc(s) }
       if (a.do === "panel") { if (a.panel === "history") { if (now().view === "chat") setPast(true); else desk.show("chat") } else if (now().view === "chat") tool([], { panel: a.panel }); else desk.show(a.panel) }
       if (a.do === "rule") await rule(a.text, a.type, a.then)
@@ -99,23 +100,22 @@ export const Chat = () => {
       if (ai && wordsIn(t).length) { const more = otherWords(await write(wordTurns(t), 40, wordGrammar, "Trying other words") ?? ""), again = more.length ? desk.find(more.join(" ")) : undefined, lines = again?.hits.length ? await answerFrom(again.hits) : null
         if (again && lines?.length) { const used = more.filter((w) => !again.missing.includes(w)); tool([`Your files don't use those words, so I looked for ${quoted(used)} instead.`]); tool([], { cites: lines }); show(again.hits, used, "This comes from"); return } }
       const near = now().ctx.suggest(t, 3); tool([missing.length ? `Your files don't mention ${quoted(missing)}.` : "I couldn't find that in your files.", near.length ? "You could ask one of these instead:" : "You can ask about any name, place or number in them."], near.length ? { ask: { slot: "suggest", text: "", options: near.map((c) => ({ label: c.text, value: c.query })) } } : {})
-      const told = ai && await general(t); tool([], { outside: { text: t, tried: !!told || !ai } }); return
+      tool([], { outside: t }); return
     }
     const lines = ai ? await answerFrom(hits) : null
     if (lines?.length) { tool([], { cites: lines }); show(hits, wordsIn(t), "This comes from") }
     else if (missing.length) { tool([`Your files don't mention ${quoted(missing)}.`]); show(hits.slice(0, 2), wordsIn(t), "The closest I found is") }
     else show(hits, wordsIn(t), lines ? "These parts don't answer it clearly, so please check them yourself. I found" : "I found")
-    if (!lines?.length && (ai || missing.length)) tool([], { outside: { text: t, tried: !ai } })
+    if (!lines?.length && (ai || missing.length)) tool([], { outside: t })
     // An open question about these very parts is worth settling now.
     const near = new Set(hits.flatMap((h) => h.src ? h.src.words.map((w) => `${h.src!.doc} ${h.src!.page} ${w}`) : [])), d = now().project.doubts.find((x) => x.src?.words.some((w) => near.has(`${x.src!.doc} ${x.src!.page} ${w}`)))
     if (d) { const ask: Ask = { slot: "doubt", text: `One thing I wasn't sure about here: ${d.text}`, options: d.kind === "same" ? [{ label: "Yes, the same", value: "same" }, { label: "No, different", value: "apart" }] : [{ label: "Show me in the file", value: "show" }, { label: "It is fine as it is", value: "settle" }] }; setWaiting({ clarify: ask.text, key: `doubt:${d.id}`, text: t, ask }); tool([ask.text], { ask }) }
     else if (gpu && !ai) post({ from: "tool", lines: [], ai: { for: "answer", text: t } })
   }
   /** The model's own knowledge, never mixed with what the files say. */
-  const general = async (t: string, asked = false) => {
+  const general = async (t: string) => {
     const out = await write(knownTurns(t), 160, undefined, "Thinking about it"), text = out === null ? null : known(out)
-    if (text) tool([text], { from: "tool", apart: "Not from your files. This is the AI's own general knowledge, and it can be wrong." }); else if (out !== null && asked) tool(["The AI doesn't know this either."])
-    return text !== null
+    if (text) tool([text], { from: "tool", apart: "Not from your files. This is the AI's own memory. It is often wrong about names, so please check it." }); else if (out !== null) tool(["The AI isn't sure about this, so it gave no answer."])
   }
   const wikipedia = async (words: string) => {
     setWorking(true); setStep("Looking on Wikipedia")
@@ -160,7 +160,7 @@ export const Chat = () => {
     post({ from: "you", lines: [o.label] })
     if (m?.ask?.slot === "suggest") { await go(...fromQuery(o.value)); return }
     const w = waiting; if (!w) return
-    if ("clarify" in w) { if (w.key === "lookup") await go("lookup", { thing: o.value }); else if (w.key === "reword") { setWaiting(undefined); if (o.value) await read(String(o.value), true); else await look(w.text) }
+    if ("clarify" in w) { if (w.key === "lookup") { if (o.value) await go("lookup", { thing: o.value }); else { setWaiting(undefined); await look(w.text) } } else if (w.key === "reword") { setWaiting(undefined); if (o.value) await read(String(o.value), true); else await look(w.text) }
       else if (w.key === "rule") { setWaiting(undefined); if (o.value === "yes") { setWorking(true); await desk.addText(w.text); setWorking(false); tool(["Done, the rule is saved. You can see it or remove it on the Facts page, under All sentences."]) } else tool(["All right, I changed nothing."]) }
       else if (w.key.startsWith("doubt:")) { setWaiting(undefined); const d = now().project.doubts.find((x) => x.id === w.key.slice(6)); if (!d) return; if (o.value === "show" && d.src) desk.openSrc(d.src); else { setWorking(true); if (o.value === "same") await desk.same(d.a!, d.b!); else if (o.value === "apart") await desk.apart(d.a!, [d.b!]); else await desk.settle(d.id); setWorking(false); tool(["Thank you, I'll remember that."]) } } else { desk.remember(w.key, String(o.value)); await read(w.text) } return }
     if (w.ask.slot === "save" && o.value === "question") { setWaiting(undefined); const asked = log.findLast((x) => x.from === "you")?.lines[0]; if (asked) await read(asked, true); return }
@@ -213,7 +213,7 @@ export const Chat = () => {
       {m.ask && <Options ask={m.ask} live={(m.id === last?.id || m.ask.slot === "suggest") && !working} pick={(o) => void choose(o, m)} />}
       {m.ai && <div className="options"><button onClick={() => { const a = m.ai!; setWaiting(undefined); void (a.for === "question" ? reword(a.text) : a.for === "rule" ? means(a.text, a.slots!) : look(a.text, true)) }}>{{ question: "Let an AI model work out what I mean", rule: "Let an AI model work out which records I mean", answer: "Let an AI model read these parts and answer" }[m.ai.for]}<span>{wordsReady.get() ? "Runs in this browser." : `${wordModel.gb} GB download, once. Runs in this browser.`}</span></button></div>}
       {m.web && m.web.map((a, i) => i === 0 ? <div key={a.url}><p><b>{a.title}</b></p><p>{a.text}</p><p><a href={a.url} target="_blank" rel="noreferrer">Read it on Wikipedia</a></p></div> : <p key={a.url} className="dim">{i === 1 ? "Other pages: " : ""}<a href={a.url} target="_blank" rel="noreferrer">{a.title}</a></p>)}
-      {m.outside && <div className="options">{!m.outside.tried && <button disabled={off} onClick={() => void general(m.outside!.text, true)}>Ask the AI's general knowledge</button>}<button disabled={off} onClick={() => void wikipedia(plainWords(m.outside!.text))}>Search Wikipedia for "{plainWords(m.outside.text)}"<span>Sends only these words to Wikipedia.</span></button></div>}
+      {m.outside && <div className="options"><button disabled={off} onClick={() => void wikipedia(plainWords(m.outside!))}>Search Wikipedia for "{plainWords(m.outside)}"<span>Sends only these words to Wikipedia.</span></button>{gpu && wordsReady.get() && <button disabled={off} onClick={() => void general(m.outside!)}>Ask the AI anyway<span>From its own memory, which can be wrong.</span></button>}</div>}
       {m.cites && <Cites list={m.cites} />}{m.found && <Passages list={m.found.list} words={m.found.words} />}
       {m.columns && docs.some((d) => d.id === m.columns) && (m.id === last?.id || again.has(m.id)) && <details><summary>Check what the columns mean</summary><ColumnForm doc={docs.find((d) => d.id === m.columns)!} /></details>}
       {m.code && <details><summary>The strict ACE version</summary><code>{m.code}</code></details>}
