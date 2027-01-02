@@ -47,7 +47,9 @@ Sizes need no model: type the sizes written on the picture, such as "30 x 40, 40
 
 Messages can go on from the last answer: "how many of those are delivered", "who bought them", "what about Ravi", "only in April", "open the second one", "what is its price". The reply always says how it was read, and "I meant a new question" asks it on its own. On the Chat page, "What I understand" shows what is being asked, what "those" means, which filters count and what is unclear. Changing a line there asks the question again. All of it is worked out from the chat itself, so it still works after reopening an old one.
 
-When a figure is missing, the chat asks where to find it, opens that picture or page in the conversation, and goes back to the question once you have marked it.
+When a figure is missing, the chat asks where to find it, opens that picture or page in the conversation, and goes back to the question once you have marked it. You can also just type the figure.
+
+When it doesn't know a describing word, as in "find open orders", it asks how to tell, shows which records your explanation covers, and uses it once or keeps it as a rule.
 
 ## Questions your files don't answer
 

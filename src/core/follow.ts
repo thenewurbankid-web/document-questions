@@ -1,6 +1,6 @@
 import nlp from "compromise"
 import { plural, readable, singular } from "./ace.ts"
-import { type Context, type Heard, hear } from "./flows.ts"
+import { type Context, type Heard, hear, type Learn } from "./flows.ts"
 import { type Choice, interpret } from "./interpret.ts"
 import { isGroup, type Query, type Rule, type Want } from "./query.ts"
 import { backed, type Turn } from "./rewrite.ts"
@@ -121,6 +121,10 @@ export const follow = (typed: string, ctx: Context, b: Before, sure = false): Li
     if (want === "list" || want === "count") want = how && how !== "count" ? how : "sum"
   } else if (newNoun) { if (!t.props.has(q!.find)) return null; find = q!.find; via = base; want = how ?? (was.want === "count" ? "count" : "list"); of = undefined }
   else if (q && q.find === base && was.via && mentions(base)) { find = base; via = undefined; if (!how && want !== "count") want = "list" }
+  if (left.length === 1 && /^[a-z]{3,}$/.test(left[0]!) && new RegExp(`\\b(?:are|is|were|was|the|only|just)(?: not| still| now)* ${left[0]}(?: ones?)?$`).test(low) && added.every((r) => isGroup(r) || t.props.has(r.field) || r.field === "quality")) {
+    const query: Query = { find, ...(via ? { via } : {}), want: how ?? (want === "count" ? "count" : "list"), where: { combinator: "and", rules: [...where, ...added] } }
+    return ok({ kind: "flow", flow: "rule", slots: { find: { find: base }, then: left[0], learn: { text: s, query, ...(/\bnot\b/.test(low) ? { not: true } : {}) } satisfies Learn } })
+  }
   if (left.length) return null
   if (want === "count" || want === "list") of = undefined; else if (!of) of = [...t.props.values()].find((p) => p.kind === "num" && [...p.units].some((u) => /^[A-Z]{3}$/.test(u)))?.name ?? [...t.props.values()].find((p) => p.kind === "num")?.name
   if (want !== "count" && want !== "list" && !of) return null

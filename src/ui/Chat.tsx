@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { plural, readable, singular } from "../core/ace.ts"
+import { plural, properName, readable, singular } from "../core/ace.ts"
 import { aboutOne, type Before, follow, leans, whole, wholeTurns } from "../core/follow.ts"
-import { type Action, anything, aside, type Ask, fill, type FlowId, grouped, hear, menu, next, type Panel, type Slots } from "../core/flows.ts"
+import { type Action, anything, aside, type Ask, explained, type Learn, fill, type FlowId, grouped, hear, menu, next, type Panel, type Slots } from "../core/flows.ts"
 import { matcher, type Option } from "../core/fuzzy.ts"
 import { meaning } from "../core/mind.ts"
 import { tidy } from "../core/tidy.ts"
@@ -13,7 +13,7 @@ import { type Article, inArticle, known, nearest, knownTurns, webAsk } from "../
 import type { Turn } from "../core/rewrite.ts"
 import type { PastSearch } from "../services.ts"
 import { factFrom } from "../core/project.ts"
-import { columnsOf } from "../core/mapping.ts"
+import { columnsOf, measure } from "../core/mapping.ts"
 import { ColumnForm } from "./Columns.tsx"
 import { type At, InlineFile } from "./FileView.tsx"
 import { Mind } from "./Mind.tsx"
@@ -60,7 +60,7 @@ const intro: Msg = { id: 0, from: "tool", lines: ["What do you want to know?"] }
 
 /** The panel talks only through this component, so a model can take over the same place later. */
 export const Chat = () => {
-  const { ctx, standing, busy, view, docs } = useDesk(), chat = useRef<string>(crypto.randomUUID()), [past, setPast] = useState(false), place = useRef(0)
+  const { ctx, standing, busy, view, docs } = useDesk(), chat = useRef<string>(crypto.randomUUID()), [past, setPast] = useState(false), place = useRef(0), learning = useRef<(Learn & { readonly rules: ReadonlyArray<Rule>; readonly type: string; readonly then: string }) | undefined>(undefined)
   const [log, setLog] = useState<ReadonlyArray<Msg>>([intro]), [text, setText] = useState(""), [waiting, setWaiting] = useState<Waiting>(), [working, setWorking] = useState(false), [step, setStep] = useState(""), [gpu, setGpu] = useState<boolean>(), [mind, setMind] = useState(false)
   useEffect(() => { void canRunModels().then(setGpu) }, [])
   const end = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null)
@@ -90,7 +90,7 @@ export const Chat = () => {
       if (a.do === "search") await look(a.text, isQuestion(a.text) ? undefined : false)
       if (a.do === "file") { const s = { ...a.src, tag: a.tag }; if (now().view === "chat") { tool([a.tag ? `Here is ${nameOf(s.doc)}. Mark the part you mean, then name it and add its facts.` : `Here is ${nameOf(s.doc)}.`], { file: s, about: { things: [], files: [a.src] } }) } else desk.openSrc(s) }
       if (a.do === "panel") { if (a.panel === "history") { if (now().view === "chat") setPast(true); else desk.show("chat") } else if (now().view === "chat") tool([], { panel: a.panel }); else desk.show(a.panel) }
-      if (a.do === "rule") await rule(a.text, a.type, a.then)
+      if (a.do === "rule") await rule(a.text, a.type, a.then, a.learn && { ...a.learn, rules: a.rules ?? [] })
     } finally { setWorking(false) }
   }
   const go = async (flow: FlowId, slots: Slots) => {
@@ -115,7 +115,7 @@ export const Chat = () => {
   const askFor = (need: Need, why: ReadonlyArray<string>, hits: ReadonlyArray<Passage>) => {
     const docs = now().docs, unread = docs.filter((d) => d.kind === "image" && !now().edits.drawings[d.id]?.marks.some((m) => m.name && m.kind)), at = [...new Map(hits.flatMap((h) => h.src && !unread.some((d) => d.id === h.src!.doc) ? [[h.src.doc, h.src] as const] : [])).values()].slice(0, 2), rest = docs.filter((d) => d.kind !== "ace" && !unread.includes(d) && !at.some((x) => x.doc === d.id) && !now().project.copies.has(d.id))
     const files = [...unread.map((d) => ({ doc: d.id, page: 0, words: [] as ReadonlyArray<number>, name: d.name })), ...at.map((x) => ({ ...x, name: nameOf(x.doc) })), ...rest.map((d) => ({ doc: d.id, page: 0, words: [] as ReadonlyArray<number>, name: d.name }))].slice(0, 5)
-    tool([...why, unread.length ? `${unread.length === 1 ? `${unread[0]!.name} is a picture I haven't read, so it may be there.` : `${unread.length} pictures haven't been read, so it may be there.`}` : "", files.length ? "Where can I find it? Pick a file and I'll open it here, so you can show me." : "Add the file that has it, or tell me here."].filter(Boolean), { need: { ...need, files, parts: hits.length } })
+    tool([...why, unread.length ? `${unread.length === 1 ? `${unread[0]!.name} is a picture I haven't read, so it may be there.` : `${unread.length} pictures haven't been read, so it may be there.`}` : "", files.length ? `Where can I find it? Pick a file and I'll open it here, so you can show me.${need.prop ? ` If you know the ${readable(need.prop)}, just type it.` : ""}` : "Add the file that has it, or tell me here."].filter(Boolean), { need: { ...need, files, parts: hits.length } })
   }
   const load = (need: Need, f: At & { readonly name: string }) => {
     const { files: _, parts: __, ...n } = need as Need & { files?: unknown; parts?: unknown }, { name, ...src } = f, kind = n.kind && readable(n.kind), pic = now().docs.find((d) => d.id === f.doc)?.kind === "image"
@@ -173,13 +173,14 @@ export const Chat = () => {
     catch { tool(["I couldn't reach Wikipedia. Please check your connection and try again."]) } finally { setWorking(false); setStep("") }
   }
   /** Shows what a new rule would change, and keeps it only after a yes. */
-  const rule = async (text: string, type: string, then: string) => {
+  const rule = async (text: string, type: string, then: string, learn?: Learn & { readonly rules: ReadonlyArray<Rule> }) => {
+    learning.current = learn && { ...learn, type, then }
     setStep("Checking what this rule changes")
     const r = await desk.tryRule(text); setStep("")
     if ("error" in r) { tool(["I couldn't turn that into a rule the reasoner accepts. Please try shorter or plainer words."], { code: text }); return }
     const word = then.replace(/^an? /, "").toLowerCase().replace(/[^a-z0-9]+/g, "-"), hit = [...new Set(r.added.filter((t) => t[2] === word).map((t) => t[0]))], more = r.added.length - r.added.filter((t) => t[2] === word).length, n = hit.length
     const already = now().ctx.v.types.get(type)?.qualities.get(word) ?? 0
-    const ask: Ask = { slot: "rule", text: n ? "Shall I save this rule?" : "Shall I save it anyway, for files you add later?", options: [{ label: "Yes, save it", value: "yes" }, { label: "No", value: "no" }] }
+    const ask: Ask = { slot: "rule", text: n ? learn ? `Is that what you mean by ${readable(then)}?` : "Shall I save this rule?" : "Shall I save it anyway, for files you add later?", options: [{ label: learn ? "Yes, and remember it" : "Yes, save it", value: "yes" }, ...(learn && !learn.not ? [{ label: "Only for this question", value: "once" }] : []), { label: learn ? "No, let me explain" : "No", value: "no" }] }
     setWaiting({ clarify: ask.text, key: "rule", text, ask })
     tool([`This is the rule as I understand it. ${plain(text)}`, n ? `It makes ${n} ${readable(n === 1 ? type : plural(type))} ${readable(then)}: ${hit.slice(0, 8).map(readable).join(", ")}${n > 8 ? ` and ${n - 8} more` : ""}.${already ? ` ${already} already were.` : ""}${more ? ` Your other rules then add ${more} more ${more === 1 ? "fact" : "facts"}.` : ""}` : `Right now it changes nothing${already ? `, because the ${already} that match are already ${readable(then)}` : ""}.`, ask.text], { ask, code: text })
   }
@@ -187,7 +188,7 @@ export const Chat = () => {
   const means = async (t: string, slots: Slots) => {
     const lines = conditions(t, now().ctx.v), out = await write(ruleTurns(t, lines), 64, ruleGrammar(lines), "Working out which records you mean"), line = out?.replace(/<think>[\s\S]*?<\/think>/g, "").trim().replace(/^"|"$/g, "") ?? "NONE"
     const h = lines.includes(line) ? hear(`rule: every ${line} is ${String(slots["then"]).replace(/^an? /, "")}`, now().ctx) : undefined
-    if (h?.kind === "flow" && h.flow === "rule" && h.slots["rules"]) { tool([`I take "${t}" to mean the ${line}.`]); await go("rule", h.slots) } else await go("rule", slots)
+    if (h?.kind === "flow" && h.flow === "rule" && h.slots["rules"]) { if (!slots["learn"]) tool([`I take "${t}" to mean the ${line}.`]); await go("rule", { ...h.slots, ...(slots["learn"] ? { learn: slots["learn"], then: slots["then"] } : {}) }) } else await go("rule", slots)
   }
   const read = async (t: string, again = false, alone = false): Promise<void> => {
     const talked = aside(t), b = alone || again ? undefined : beforeOf(log), last = log.findLast((m) => m.answered)?.answered
@@ -195,6 +196,12 @@ export const Chat = () => {
     if (talked === "mind") { setMind(true); tool([...Object.values(meaning(beforeOf(log))), "The panel What I understand shows this, and you can correct it there."]); return }
     if (talked === "asked") { const asked = log.filter((m) => m.from === "you").slice(-5).map((m) => m.lines[0]!); tool(asked.length ? ["Your last questions in this chat were:", ...asked] : ["You haven't asked anything in this chat yet."]); return }
     if (talked === "why" && b && last) { tool([`To work that out, I had to ${plan(last.query, now().ctx.v).join(", then ")}.`, `It rests on ${last.sources.length} ${last.sources.length === 1 ? "fact" : "facts"} from your files. Open "How I got this" under the answer to see each one.`]); return }
+    // While a figure is missing, a bare number is the answer to it.
+    const open = alone ? undefined : log.findLast((m) => m.cut || m.answered || m.need || m.wait), need = open?.wait ?? open?.need, said = need?.prop ? /^(?:(?:it|they|that|this)(?:'s| is| are)?|about|around|approx(?:imately)?|roughly|total|in total|the (?:total )?[a-z]+ is)?\s*(?:about |around )?([\d][^?]*)$/i.exec(t.trim())?.[1]?.replace(/\s+(?:in total|total|altogether)$/i, "") : undefined
+    if (need?.prop && said && measure(said)?.k === "num") {
+      const thing = properName(need.kind ? `All ${plural(need.kind)}` : "Total"), facts = [...(need.kind ? [factFrom(thing, "type", need.kind, [])] : []), factFrom(thing, need.prop, said, [])]
+      await go("tell", { facts, against: [] }); return
+    }
     const linked = b ? follow(t, { ...now().ctx }, b) : null
     if (linked) {
       const g = linked.heard
@@ -210,6 +217,13 @@ export const Chat = () => {
     }
     const web = webAsk(t); if (web) { setWaiting(undefined); await wikipedia(web); return }
     const at = now().view === "file" ? now().open : undefined, heard = hear(t, { ...now().ctx, ...(at ? { here: { doc: at.doc, page: at.page, words: [] } } : {}) }, again), h = heard.kind === "none" ? aboutOne(t, now().ctx)?.heard ?? heard : heard
+    if (h.kind === "flow" && h.flow === "rule" && h.slots["learn"]) {
+      const s = next("rule", h.slots, now().ctx), type = h.slots["find"].find as string, word = h.slots["then"] as string
+      if (!("ask" in s) || !s.ask.options.length) { setWaiting(undefined); askFor({ text: t, kind: type }, [`I don't know how to tell if a ${readable(type)} is ${word}, and my facts about ${readable(plural(type))} don't say.`], []); return }
+      // The model may see which facts fit the word. The person still decides.
+      if (gpu && wordsReady.get()) await means(`${word} ${readable(plural(type))}`, h.slots); else await go("rule", h.slots)
+      return
+    }
     if (h.kind === "flow" && h.flow === "rule" && h.slots["when"] && !h.slots["rules"] && gpu) { if (wordsReady.get()) await means(h.slots["when"], h.slots); else { await go("rule", h.slots); post({ from: "tool", lines: [], ai: { for: "rule", text: h.slots["when"], slots: h.slots } }) } return }
     if (h.kind === "menu") { setWaiting(undefined); tool(["I can help with any of these. You can also just ask in your own words."], { menu: true }) }
     else if (h.kind === "flow") await go(h.flow, h.slots)
@@ -229,7 +243,10 @@ export const Chat = () => {
     if (m?.ask?.slot === "suggest") { await go(...fromQuery(o.value)); return }
     const w = waiting; if (!w) return
     if ("clarify" in w) { if (w.key === "lookup") { if (o.value) await go("lookup", { thing: o.value }); else { setWaiting(undefined); await look(w.text) } } else if (w.key === "reword") { setWaiting(undefined); if (o.value) await read(String(o.value), true); else await look(w.text) }
-      else if (w.key === "rule") { setWaiting(undefined); if (o.value === "yes") { setWorking(true); await desk.addText(w.text); setWorking(false); tool(["Done, the rule is saved. You can see it or remove it on the Facts page, under All sentences."]) } else tool(["All right, I changed nothing."]) }
+      else if (w.key === "rule") { const l = learning.current; learning.current = undefined; setWaiting(undefined); if (o.value === "yes") { setWorking(true); await desk.addText(w.text); setWorking(false); tool(["Done, the rule is saved. You can see it or remove it on the Facts page, under All sentences."]); if (l) await ask1(l.query, [{ field: "quality", operator: l.not ? "!=" : "=", value: l.then }]) }
+        else if (o.value === "once" && l) await ask1(l.query, l.rules, [`For this question, I take "${readable(l.then)}" to mean ${readable(plural(l.type))} ${l.rules.map(say).join(" and ")}.`])
+        else if (l) await go("rule", { find: { find: l.type }, then: l.then, learn: { text: l.text, query: l.query, ...(l.not ? { not: true } : {}) } })
+        else tool(["All right, I changed nothing."]) }
       else if (w.key.startsWith("doubt:")) { setWaiting(undefined); const d = now().project.doubts.find((x) => x.id === w.key.slice(6)); if (!d) return; if (o.value === "show" && d.src) desk.openSrc(d.src); else { setWorking(true); if (o.value === "same") await desk.same(d.a!, d.b!); else if (o.value === "apart") await desk.apart(d.a!, [d.b!]); else await desk.settle(d.id); setWorking(false); tool(["Thank you, I'll remember that."]) } } else { desk.remember(w.key, String(o.value)); await read(w.text) } return }
     if (w.ask.slot === "save" && o.value === "question") { setWaiting(undefined); const asked = log.findLast((x) => x.from === "you")?.lines[0]; if (asked) await read(asked, true); return }
     if (w.ask.slot === "save" && o.value === "no") { setWaiting(undefined); tool(["All right, I changed nothing."]); return }
@@ -250,6 +267,13 @@ export const Chat = () => {
     if (waiting) {
       const m = matcher(waiting.ask.options)(t), hit = m.exact ?? (m.close.length === 1 && !m.weak ? m.close[0] : undefined)
       if (hit) { await choose({ ...hit, label: t === hit.label ? t : `${t} (${hit.label})` }); return }
+      if ("flow" in waiting && waiting.slots["learn"] && waiting.ask.slot === "filter") {
+        const type = waiting.slots["find"].find as string, rules = explained(t, type, now().ctx); post({ from: "you", lines: [t] })
+        if (rules.length) { await go("rule", { ...waiting.slots, rules, ready: true }); return }
+        const h = hear(t, now().ctx); if (h.kind === "flow" && h.flow !== "tell" && h.flow !== "rule") { setWaiting(undefined); await read(t); return }
+        if (gpu && wordsReady.get()) { await means(t, waiting.slots); return }
+        tool(["I couldn't match that to what my facts say. Please pick one of these, or use the words from your files.", waiting.ask.text], { ask: waiting.ask }); return
+      }
       if (waiting.ask.free && "flow" in waiting) { post({ from: "you", lines: [t] }); await go(waiting.flow, fill(waiting.slots, waiting.ask.slot, waiting.ask.slot === "property" ? t.toLowerCase().replace(/\s+/g, "-") : t)); return }
       post({ from: "you", lines: [t] })
       // A whole new question beats a poor match for the one being asked.
@@ -261,7 +285,8 @@ export const Chat = () => {
     post({ from: "you", lines: [t] }); await read(t)
   }
   /** A corrected line in the panel asks the last question again. */
-  const correct = async (q: Query, said: string) => { post({ from: "you", lines: [said] }); setWaiting(undefined); const base = { find: q.find, ...(q.via ? { via: q.via } : {}) }, slots = { find: base, rules: q.where.rules, ready: true }; await (q.want === "count" || q.want === "list" ? go(q.want, slots) : go("total", { ...slots, want: q.want, of: { of: q.of, find: q.via ?? q.find } })) }
+  const correct = async (q: Query, said: string) => { post({ from: "you", lines: [said] }); setWaiting(undefined); await ask1(q, []) }
+  const ask1 = async (q: Query, extra: ReadonlyArray<Rule>, notes: ReadonlyArray<string> = []) => { const base = { find: q.find, ...(q.via ? { via: q.via } : {}) }, slots = { find: base, rules: [...q.where.rules, ...extra], ready: true, notes }; await (q.want === "count" || q.want === "list" ? go(q.want, slots) : go("total", { ...slots, want: q.want, of: { of: q.of, find: q.via ?? q.find } })) }
   const start = (flow: FlowId, label: string) => { post({ from: "you", lines: [label] }); void go(flow, {}) }
   const live = useRef({ fresh, reopen, go, post }); live.current = { fresh, reopen, go, post }
   useEffect(() => { const off = [on("new-chat", () => live.current.fresh()), on("open-chat", (x: string) => void live.current.reopen(x)), on("files-added", (ids: ReadonlyArray<string>) => {

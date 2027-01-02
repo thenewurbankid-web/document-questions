@@ -44,8 +44,10 @@ export type Action =
   | { readonly do: "search"; readonly text: string }
   | { readonly do: "file"; readonly src: Src; readonly tag: boolean }
   | { readonly do: "panel"; readonly panel: Panel }
-  | { readonly do: "rule"; readonly text: string; readonly type: string; readonly then: string }
+  | { readonly do: "rule"; readonly text: string; readonly type: string; readonly then: string; readonly learn?: Learn; readonly rules?: ReadonlyArray<Rule> }
   | { readonly do: "nothing" }
+/** A question that waits until the person has said what one of its words means. */
+export interface Learn { readonly text: string; readonly query: Query; readonly not?: boolean }
 export type Panel = "facts" | "table" | "suggested" | "doubts" | "files" | "history"
 export type Step = { readonly ask: Ask } | { readonly say: ReadonlyArray<string>; readonly action: Action }
 
@@ -175,10 +177,10 @@ export const next = (flow: FlowId, s: Slots, ctx: Context): Step => {
     case "rule": {
       const find = s.find?.find as string | undefined, rules: ReadonlyArray<Rule> = s.rules ?? []
       if (!find) return { ask: { slot: "find", say: s.when ? [`I couldn't tell which records "${s.when}" means, so please help me pick them.`] : ["A rule says something about every record that matches."], text: "Which records is the rule about?", options: mainTypes(v).map((t) => o(cap(readable(plural(t.name))), { find: t.name }, `${t.things.size}`)) } }
-      if (!s.ready) { const have = new Set(rules.map((r) => r.field + JSON.stringify(r.value))), list = filters(v, find).filter((x) => { const r = x.value as Rule; return !have.has(r.field + JSON.stringify(r.value)) && r.operator !== "between" }); return { ask: { slot: "filter", text: rules.length ? "Anything else they must match?" : `Which ${readable(plural(find))}? Pick what they have in common, or type part of it.`, options: [...(rules.length ? [o("No, that is all", NONE)] : []), ...list] } } }
+      if (!s.ready) { const have = new Set(rules.map((r) => r.field + JSON.stringify(r.value))), list = filters(v, find).filter((x) => { const r = x.value as Rule; return !have.has(r.field + JSON.stringify(r.value)) && r.operator !== "between" }); return { ask: { slot: "filter", ...(s.learn ? { free: true } : {}), text: s.learn ? `How do I tell if ${/^[aeiou]/.test(find) ? "an" : "a"} ${readable(find)} is ${readable(s.then)}? Pick one, or say it in your own words.` : rules.length ? "Anything else they must match?" : `Which ${readable(plural(find))}? Pick what they have in common, or type part of it.`, options: [...(rules.length ? [o("No, that is all", NONE)] : []), ...list] } } }
       if (!s.then) return { ask: { slot: "then", text: `What are these ${readable(plural(find))}? Pick a word, or type your own.`, options: [...(v.types.get(find)?.qualities.keys() ?? [])].map((q) => o(readable(q), q)), free: true } }
       const r = ruleAce(find, rules, s.then, v)
-      return "cannot" in r ? { say: [`I can't keep a rule that depends on "${r.cannot}" yet. Rules can use names, numbers over or under a figure, what something is, and what is missing.`], action: { do: "nothing" } } : { say: [], action: { do: "rule", text: r.text, type: find, then: s.then } }
+      return "cannot" in r ? { say: [`I can't keep a rule that depends on "${r.cannot}" yet. Rules can use names, numbers over or under a figure, what something is, and what is missing.`], action: { do: "nothing" } } : { say: [], action: { do: "rule", text: r.text, type: find, then: s.then, ...(s.learn ? { learn: s.learn, rules } : {}) } }
     }
   }
 }
@@ -228,6 +230,8 @@ const heard = (typed: string, text: string, ctx: Context, question: boolean): He
   const look4 = /^(?:please )?(?:(?:search|look)(?: (?:in|through|all|my|the|files?|documents?|sources?|everything|everywhere))*(?: for)?|where (?:does it say|is it written|do they say|is there|do(?:es)? (?:the|my) (?:files?|documents?) (?:say|mention))(?: about| that)?|(?:which|what) (?:files?|documents?|pages?) (?:says?|mentions?|has|have|talks? about|contains?|is about)|find (?:in|through)(?: (?:my|the|all))* (?:files?|documents?)(?: for)?)\s+(.+)$/i.exec(text.trim().replace(/[?.!]+$/, ""))
   if (look4 && !/^up\b/i.test(look4[1]!)) return { kind: "flow", flow: "find", slots: { text: look4[1]!.replace(/^(?:anything|something|stuff)(?: (?:about|on|like))? /i, "") } }
   if (!v.types.size) return { kind: "none", why: "I have no facts yet. Add a file first, and then ask me again.", close: [] }
+  // "open plots" describes the plots; "open plot 12" opens one.
+  const openMany = /^open (.+)$/.exec(low)?.[1]; if (openMany && [...v.types.keys()].some((t) => readable(plural(t)).toLowerCase() === openMany)) return heard(`find ${typed}`, `find ${text}`, ctx, question)
   const all_ = things(v), thingOf = (s: string) => { const m = matcher(all_)(s.replace(/\b(the|record|details?|number|no)\b/gi, " ").trim(), 4); return m.exact ?? (m.close.length === 1 && !m.weak ? m.close[0] : undefined) }, fresh = (s: string) => { const m = matcher(all_)(s, 4); return m.weak || !m.close.length ? { thing: properName(s) } : {} }
   const of1 = /^(?:what|who|when|where|whats|which)(?: is| are| was| were)? (?:the )?(.+?) (?:of|for|in) (.+)$/.exec(low), ofThing = of1 && thingOf(of1[2]!)
   if (of1 && ofThing) {
@@ -289,6 +293,11 @@ const heard = (typed: string, text: string, ctx: Context, question: boolean): He
     const said = r.skipped.join(" "), near = matcher([...names].map((x) => o(readable(x), x)))(said, 5).close
     if (near.length && said.length > 3) return { kind: "clarify", ask: `I don't know "${said}" as a name. Did you mean one of these?`, key: "name:" + core(said), options: near }
   }
+  // A describing word nobody has explained, as in "open plots", is worth asking about.
+  // So is one that the facts only use for another kind of record.
+  const at1 = v.types.has(q.find) ? q.find : q.via, foreign = (x: unknown): x is Rule => { const y = x as Rule; return !!at1 && !isGroup(x as Rule) && y.field === "quality" && !v.types.get(at1)?.qualities.has(String(y.value)) }
+  const odd = r.skipped.length ? undefined : q.where.rules.find(foreign) as Rule | undefined, told1 = r.skipped.length === 1 ? r.skipped[0]!.toLowerCase() : odd ? String(odd.value) : ""
+  if (told1 && /^[a-z]{3,}$/.test(told1) && at1 && new RegExp(`\\b${told1} (?:${readable(plural(at1))}|${readable(at1)})\\b|\\b(?:are|is|were|was|be)(?: not| still| now)* ${told1}$`).test(low)) return { kind: "flow", flow: "rule", slots: { find: { find: at1 }, then: told1, learn: { text, query: odd ? { ...q, where: { ...q.where, rules: q.where.rules.filter((x) => x !== odd) } } : q, ...(new RegExp(`\\bnot(?: still| now)* ${told1}\\b`).test(low) ? { not: true } : {}) } satisfies Learn } }
   // A total that ignores part of the question would mislead, so stop instead.
   if (r.skipped.length && (!q.where.rules.length || r.skipped.some((x) => /\d/.test(x)))) return { kind: "none", why: `I don't have "${r.skipped.join(" ")}" among the facts, so I can't work that out exactly.`, close: ctx.suggest(text, 3) }
   const base = { find: q.find, ...(q.via ? { via: q.via } : {}) }, slots = { rules: q.where.rules, notes, ready: true, find: base }
@@ -297,4 +306,12 @@ const heard = (typed: string, text: string, ctx: Context, question: boolean): He
 export const fileThing = (name: string) => properName(name.replace(/\.\w+$/, ""))
 /** Puts one choice into a flow. */
 export const fill = (s: Slots, slot: string, value: any): Slots =>
-  slot === "filter" ? (value === NONE ? { ...s, ready: true } : { ...s, rules: [...(s.rules ?? []), value] }) : { ...s, [slot]: value }
+  slot === "filter" ? (s.learn ? { ...s, ready: true, rules: [value] } : value === NONE ? { ...s, ready: true } : { ...s, rules: [...(s.rules ?? []), value] }) : { ...s, [slot]: value }
+
+/** What the person says to explain a word, as filters: "not sold", "no buyer", "price over 2000". */
+export const explained = (said: string, type: string, ctx: Context): ReadonlyArray<Rule> => {
+  const v = ctx.v, t = clean1(said), many = readable(plural(type)), r = interpret(`${many} ${t}`, v, ctx.project.phrases, ctx.project.alias, { ...ctx.memory, find: type })
+  if (r.kind !== "query" || r.skipped.length || (r.query.via ?? r.query.find) !== type) return []
+  return r.query.where.rules.filter((x): x is Rule => !isGroup(x))
+}
+const clean1 = (s: string) => s.trim().replace(/[.!?]+$/, "").replace(/^(?:if|when|because|the ones?|those|that|which|and)\s+/i, "").replace(/^(?:it|they|there|this|the [a-z]+)\s+(?:is|are|has|have|was|were)\s+/i, (m) => /ha(?:s|ve)/i.test(m) ? "with " : "").replace(/\b(?:does|do|did|has|have) not (?:have|got)?\b|\bwithout\b/gi, "with no").replace(/\bwith (?:an?|the) no\b/gi, "with no")

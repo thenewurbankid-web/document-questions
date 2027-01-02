@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { engine } from "./engine.mjs"
-import { anything, hear, next, type Context } from "../src/core/flows.ts"
+import { anything, explained, hear, next, type Context } from "../src/core/flows.ts"
 import { aboutOne, type Before, follow, leans, whole } from "../src/core/follow.ts"
 import { build, noEdits } from "../src/core/project.ts"
 import { factAce } from "../src/core/ace.ts"
@@ -101,6 +101,10 @@ for (const talk of talks) { let b: Before | undefined; for (const [q, want] of t
   if (a?.do === "record") { got = a.thing; b = { things: [a.thing], ...(a.asked ? { asked: a.asked } : {}), ...(b?.listed ? { listed: b.listed } : {}) } }
   assert.equal(got, want, `${talk[0]![0]} > ${q}`)
 } }
+// A describing word the facts don't have is asked about, and the person may explain it in their own words.
+{ const asks = (q: string) => { const h = hear(q, ctx), s = h.kind === "flow" && h.slots["learn"] ? next(h.flow, h.slots, ctx) : undefined; return s && "ask" in s ? s.ask.text.split("?")[0] : null }
+  assert.deepEqual(["open orders", "find open orders", "which orders are urgent", "orders from bob"].map(asks), ["How do I tell if an order is open", "How do I tell if an order is open", "How do I tell if an order is urgent", null])
+  assert.deepEqual(["they are not delivered", "it has no order date", "blah blah"].map((t) => explained(t, "order", ctx).map((r) => `${r.field} ${r.operator}`)), [["quality !="], ["order-date lacks"], []]) }
 assert.deepEqual(["and who pays for water", "when does it end", "how many orders"].map(leans), [true, true, false])
 assert.equal(whole("who pays for the water of the shop", [["how long is the shop lease", "Three years."]], "and who pays for the water"), "who pays for the water of the shop"); assert.equal(whole("what did Ravi Kumar pay", [["how long is the lease", "Three years."]], "and what did he pay"), null)
 assert.match(inArticle(["rza"], { title: "Wu-Tang Clan", url: "", text: "It is a group. Its members include RZA and GZA." })!, /RZA/); assert.equal(inArticle(["tan"], { title: "Wu-Tang Clan", url: "", text: "" }), null)
