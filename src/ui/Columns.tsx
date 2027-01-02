@@ -20,7 +20,7 @@ const Form = ({ doc, t, type, names }: { doc: Doc; t: ReturnType<typeof columnsO
   const suggest = async () => {
     setOn(true); setMsg("Loading the model")
     try {
-      const out = columnNames(await runtime.runPromise(Effect.gen(function* () { const w = yield* Words; yield* w.load(setMsg); wordsReady.set(); setMsg("Reading the headings"); return yield* w.write(columnTurns(doc.name, t.heads, t.samples), 40 + t.heads.length * 14, columnGrammar(t.heads.length)) })), t.heads.length)
+      const out = columnNames(await runtime.runPromise(Effect.gen(function* () { const w = yield* Words; yield* w.load(setMsg); wordsReady.set(); setMsg("Reading the headings"); return yield* w.write(columnTurns(doc.name, t.heads, t.samples), 40 + t.heads.length * 14, columnGrammar(t.heads.map((_, i) => t.samples[i] ?? []))) })), t.heads.length)
       if (out) { setRow(singular(out.type)); setCols((c) => c.map((x, i) => t.heads[i] ? out.names[i] || x : x)); setMsg("These are suggestions. Change what is wrong, then save.") } else setMsg("The AI gave nothing I could use, so please fill them in yourself.")
     } catch (e) { setMsg(`The AI model could not run: ${(e as Error).message}`) } finally { setOn(false) }
   }
