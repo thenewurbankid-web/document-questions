@@ -77,7 +77,7 @@ const figure: Partial<Record<Query["want"], string>> = { sum: "total", average: 
 export const understood = (q: Query) => q.want === "count" ? `how many ${readable(plural(q.find))} there are${q.via ? ` in ${readable(plural(q.via))}` : ""}${say(q.where) ? ` ${say(q.where)}` : ""}` : q.want === "list" ? `the ${which(q)}` : `the ${figure[q.want]} ${readable(q.of ?? "")} of the ${which(q)}`
 /** The answer as one sentence around the figure: text before it, the figure, text after it. */
 export const reply = (q: Query, headline: string, n: number): readonly [string, string, string] => {
-  const w = say(q.where), after = `${q.via ? ` in the ${readable(plural(q.via))}` : ""}${w ? ` ${w}` : ""}.`
+  const many = say(q.where), w = n === 1 && !q.via ? many.replace(/\bthat are\b/g, "that is") : many, after = `${q.via ? ` in the ${readable(plural(q.via))}` : ""}${w ? ` ${w}` : ""}.`
   if (q.want === "list" || q.want === "count") return n ? [q.want === "count" ? (n === 1 ? "There is " : "There are ") : "I found ", headline, after] : ["I found no ", readable(plural(q.find)), after]
   return /^No /.test(headline) ? ["", headline, ` for the ${which(q)}.`] : [`The ${figure[q.want]} ${readable(q.of ?? "")} of the ${which(q)} is `, headline, "."]
 }
