@@ -40,6 +40,8 @@ const beforeOf = (log: ReadonlyArray<Msg>): Before | undefined => {
     const a = m.answered
     if (a && !a.failed) { const things = a.things.map((t) => t.name); if (things.length > 1) listed = things; out = { query: a.query, things, records: a.records, ...(a.top ? { top: a.top } : {}), ...(listed ? { listed } : {}) } }
     else if (m.about) { if (m.about.things.length > 1) listed = m.about.things; out = { ...m.about, ...(listed ? { listed } : {}) } }
+    // After a page from the web, the talk is about that page and no longer about the last records.
+    else if (m.web) out = undefined
     else if (m.found) out = { things: [], files: together(m.found.list).flatMap((g) => g.first.src ? [g.first.src] : []) }
   }
   return out

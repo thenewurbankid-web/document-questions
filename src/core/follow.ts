@@ -109,6 +109,8 @@ export const follow = (typed: string, ctx: Context, b: Before, sure = false): Li
   if (how) want = how
   let left = strange
   if (asks && !newNoun) {
+    // "Who is Rza" asks about someone new, not about the last answer.
+    if (!refers && strange[0] && new RegExp(`\\b(?:is|are|was|were)(?: the)? ${strange[0].toLowerCase().replace(/[^\p{L}\p{N}]/gu, ".")}`, "u").test(low)) return null
     // "Who bought them" names no column, so the likely one is used, or the person picks.
     const word = strange[0] ?? asks, told = ctx.memory[`word:${word}`], pool = [...t.props.values()].filter((p) => asks === "when" ? p.kind === "date" : p.kind === "name" && ![...p.values.keys()].some((x) => /\d/.test(x))), likely = asks === "who" ? pool.filter((p) => nlp(readable(p.name)).has("#Actor") || /(?:er|or|ee|ant|name)$/.test(p.name)) : pool
     const pick = told && t.props.has(told) ? told : likely.length === 1 ? likely[0]!.name : pool.length === 1 ? pool[0]!.name : undefined
