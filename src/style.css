@@ -51,3 +51,4 @@ button, input, select { font: inherit; color: inherit; background: var(--card); 
 @media (max-width: 900px) { .app.chatting .chat { display: flex } .app.chatting main { display: none } .app.chatting { grid-template: "top" auto "main" minmax(0, 1fr) / minmax(0, 1fr) } .top button { padding-inline: .5em } }
 @media (min-width: 1200px) { .chatting .inline:not(.panel) .split { grid-template-columns: minmax(0, 1fr) 270px } .chatting .inline .side { max-height: 62vh; overflow: auto } } .chatting .compose .can { display: block }
 .under { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; font-size: .87rem; color: var(--dim) } .under .can { margin: 0 } .menu .link { justify-self: start }
+.apart { border-left: 3px solid #d9a441; padding-left: 12px } .apart .dim { font-size: .87rem }

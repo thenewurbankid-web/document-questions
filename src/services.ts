@@ -1,3 +1,4 @@
+import { articles, wikiUrl } from "./core/outside.ts"
 import { Context, Effect, Layer, ManagedRuntime, Schema } from "effect"
 import { unzipSync } from "fflate"
 import { createStore, del as del0, get as get0, set as set0 } from "idb-keyval"
@@ -217,5 +218,7 @@ export class Words extends Context.Service<Words, {
     return { load: (say) => call("load", { model: wordModel.id }, [], say), write: (turns, max, grammar) => call<string>("write", { model: wordModel.id, turns, max, grammar }) }
   })
 }
+/** Sends only the given words, and only when the person asks for it. */
+export const lookUp = (words: string) => Effect.tryPromise({ try: async () => { const r = await fetch(wikiUrl(words), { credentials: "omit", referrerPolicy: "no-referrer", signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`Wikipedia answered ${r.status}`); return articles(await r.json()) }, catch: (e) => new EngineError({ message: String((e as Error)?.message ?? e) }) })
 export const runtime = ManagedRuntime.make(Layer.mergeAll(Kb.layer, Files.layer, Store.layer, Eyes.layer, Words.layer))
 export { pdfjs }

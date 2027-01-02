@@ -43,6 +43,10 @@ They need a browser with WebGPU (recent Chrome on a computer or a newer Android 
 
 Sizes need no model: type the sizes written on the picture, such as "30 x 40, 40 x 40", and each outline gets the nearest one.
 
+## Questions your files don't answer
+
+The chat first says that the files don't mention it. With the model on, it then answers from the model's general knowledge. That answer is marked as not from your files, and it can be wrong. "Search Wikipedia" shows the words it will send and sends only those, when you press it or ask for it ("search wikipedia for ..."). Neither kind of answer is saved as a fact.
+
 You can also add an `.ace.txt` file with one ACE sentence or rule on each line.
 
 ## What it does not do yet

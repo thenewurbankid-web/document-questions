@@ -14,7 +14,8 @@ import { columnsOf } from "../src/core/mapping.ts"
 import { columnNames } from "../src/core/rewrite.ts"
 import { plain } from "../src/core/english.ts"
 import { conditions } from "../src/core/ruling.ts"
-import { cited, passages, searcher } from "../src/core/sources.ts"
+import { articles, known, webAsk } from "../src/core/outside.ts"
+import { cited, otherWords, passages, searcher, together } from "../src/core/sources.ts"
 import type { Doc, Word } from "../src/core/types.ts"
 
 const rows = `Order No,Customer,Item,Quantity,Price (INR),Order Date,Delivered
@@ -76,6 +77,12 @@ assert.equal(cited("[1] The rent of Rs 12,000 a month is paid to Asha Rao.", hit
 // What the person settles about the columns of one file holds for every file with the same headings.
 const key = columnsOf(docs[0]!)[0]!.key, renamed = build(docs, [], { ...noEdits, columns: { [key]: { type: "sale", names: { Item: "product", Quantity: "" } } } }).sentences.map((x) => x.text)
 assert.ok(renamed.includes("Order-1001 is a sale.") && renamed.includes("Steel-Bolts is a product of Order-1001.") && !renamed.some((x) => / quantity of /.test(x)))
+const notice = (n: number, id: number) => ({ id, about: "", name: `f${id}.pdf`, text: `All efforts are made for accuracy of data. However in case of any conflict the original data shall prevail. If nothing is found please ask the office for help. Result: ${n} out of 90 are included in the statement.` })
+{ const h = searcher([notice(1, 0), notice(1, 1), notice(7, 2)])("conflict").hits, g = together(h); assert.deepEqual([h.length, g.length, g[0]!.same.length, g[0]!.near.length], [2, 1, 1, 1]); assert.equal(together([{ ...notice(1, 0), row: true }, { ...notice(2, 1), row: true }]).length, 2) }
+assert.deepEqual(otherWords("NONE"), [])
+assert.deepEqual(["search wikipedia for wu tang", "look up wu tang online", "search the files for rent", "look up order 1001"].map(webAsk), ["wu tang", "wu tang", null, null])
+assert.deepEqual([known("UNKNOWN"), known("It is a band. It was fou")], [null, "It is a band."])
+assert.deepEqual(articles({ query: { pages: [{ index: 2, title: "B", fullurl: "https://en.wikipedia.org/wiki/B", extract: "b" }, { index: 1, title: "A", fullurl: "https://en.wikipedia.org/wiki/A", extract: "a" }, { index: 3, title: "C", fullurl: "javascript:x" }] } }).map((a) => a.title), ["A", "B"])
 assert.ok(anything("Anything") && anything("idk") && !anything("anything about rent"))
 assert.deepEqual(columnNames("row = order\n1 = order number\n2 = customer", 2), { type: "order", names: ["order number", "customer"] })
 console.log(`${checks.length + typed.length} questions, ${rules.length} rules and ${project.sentences.length} sentences are right`)
