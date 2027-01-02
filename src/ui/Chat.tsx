@@ -6,8 +6,8 @@ import { matcher, type Option } from "../core/fuzzy.ts"
 import { meaning } from "../core/mind.ts"
 import { tidy } from "../core/tidy.ts"
 import { isQuestion } from "../core/telling.ts"
-import { plain, reply, say } from "../core/english.ts"
-import { conditions, ruleGrammar, ruleTurns } from "../core/ruling.ts"
+import { plain, reply, say, understood } from "../core/english.ts"
+import { choices, conditions, picked, pickTurns, ruleGrammar, ruleTurns } from "../core/ruling.ts"
 import { answerGrammar, answerTurns, type Cited, cited, otherWords, type Passage, together, wordGrammar, wordsIn, wordTurns } from "../core/sources.ts"
 import { type Article, inArticle, known, nearest, knownTurns, webAsk } from "../core/outside.ts"
 import type { Turn } from "../core/rewrite.ts"
@@ -117,7 +117,7 @@ export const Chat = () => {
   const askFor = (need: Need, why: ReadonlyArray<string>, hits: ReadonlyArray<Passage>) => {
     const docs = now().docs, unread = docs.filter((d) => d.kind === "image" && !now().edits.drawings[d.id]?.marks.some((m) => m.name && m.kind)), at = [...new Map(hits.flatMap((h) => h.src && !unread.some((d) => d.id === h.src!.doc) ? [[h.src.doc, h.src] as const] : [])).values()].slice(0, 2), rest = docs.filter((d) => d.kind !== "ace" && !unread.includes(d) && !at.some((x) => x.doc === d.id) && !now().project.copies.has(d.id))
     const files = [...unread.map((d) => ({ doc: d.id, page: 0, words: [] as ReadonlyArray<number>, name: d.name })), ...at.map((x) => ({ ...x, name: nameOf(x.doc) })), ...rest.map((d) => ({ doc: d.id, page: 0, words: [] as ReadonlyArray<number>, name: d.name }))].slice(0, 5)
-    tool([...why, unread.length ? `${unread.length === 1 ? `${unread[0]!.name} is a picture I haven't read, so it may be there.` : `${unread.length} pictures haven't been read, so it may be there.`}` : "", files.length ? `Where can I find it? Pick a file and I'll open it here, so you can show me.${need.prop ? ` If you know the ${readable(need.prop)}, just type it.` : ""}` : "Add the file that has it, or tell me here."].filter(Boolean), { need: { ...need, files, parts: hits.length } })
+    tool([...why, unread.length ? `${unread.length === 1 ? `${unread[0]!.name} is a picture I haven't read, so it may be there.` : `${unread.length} pictures haven't been read, so it may be there.`}` : "", files.length ? `Where can I find it? Pick a file and I'll open it here, so you can show me.${need.prop && !need.each ? ` If you know the ${readable(need.prop)}, just type it.` : ""}` : "Add the file that has it, or tell me here."].filter(Boolean), { need: { ...need, files, parts: hits.length } })
   }
   const load = (need: Need, f: At & { readonly name: string }) => {
     const { files: _, parts: __, ...n } = need as Need & { files?: unknown; parts?: unknown }, { name, ...src } = f, kind = n.kind && readable(n.kind), pic = now().docs.find((d) => d.id === f.doc)?.kind === "image"
@@ -199,7 +199,7 @@ export const Chat = () => {
     if (talked === "asked") { const asked = log.filter((m) => m.from === "you").slice(-5).map((m) => m.lines[0]!); tool(asked.length ? ["Your last questions in this chat were:", ...asked] : ["You haven't asked anything in this chat yet."]); return }
     if (talked === "why" && b && last) { tool([`To work that out, I had to ${plan(last.query, now().ctx.v).join(", then ")}.`, `It rests on ${last.sources.length} ${last.sources.length === 1 ? "fact" : "facts"} from your files. Open "How I got this" under the answer to see each one.`]); return }
     // While a figure is missing, a bare number is the answer to it.
-    const open = alone ? undefined : log.findLast((m) => m.cut || m.answered || m.need || m.wait), need = open?.wait ?? open?.need, said = need?.prop ? /^(?:(?:it|they|that|this)(?:'s| is| are)?|about|around|approx(?:imately)?|roughly|total|in total|the (?:total )?[a-z]+ is)?\s*(?:about |around )?([\d][^?]*)$/i.exec(t.trim())?.[1]?.replace(/\s+(?:in total|total|altogether)$/i, "") : undefined
+    const open = alone ? undefined : log.findLast((m) => m.cut || m.answered || m.need || m.wait), need = open?.wait ?? open?.need, said = need?.prop && !need.each ? /^(?:(?:it|they|that|this)(?:'s| is| are)?|about|around|approx(?:imately)?|roughly|total|in total|the (?:total )?[a-z]+ is)?\s*(?:about |around )?([\d][^?]*)$/i.exec(t.trim())?.[1]?.replace(/\s+(?:in total|total|altogether)$/i, "") : undefined
     if (need?.prop && said && measure(said)?.k === "num") {
       const thing = properName(need.kind ? `All ${plural(need.kind)}` : "Total"), facts = [...(need.kind ? [factFrom(thing, "type", need.kind, [])] : []), factFrom(thing, need.prop, said, [])]
       await go("tell", { facts, against: [] }); return
@@ -207,14 +207,22 @@ export const Chat = () => {
     const linked = b ? follow(t, { ...now().ctx }, b) : null
     if (linked) {
       const g = linked.heard
-      if (g.kind === "flow") await go(g.flow, g.slots); else if (g.kind === "clarify") { const ask: Ask = { slot: "", text: g.ask, options: g.options }; setWaiting({ clarify: g.ask, key: g.key, text: t, ask }); tool([g.ask], { ask }) } else if (g.kind === "none") { setWaiting(undefined); tool([g.why]) } else if (g.kind === "menu") tool([], { menu: true })
+      if (g.kind === "flow") await go(g.flow, g.slots); else if (g.kind === "clarify") { const ask: Ask = { slot: "", text: g.ask, options: g.options }; setWaiting({ clarify: g.ask, key: g.key, text: t, ask }); tool([g.ask], { ask }) } else if (g.kind === "none") { setWaiting(undefined); if (g.need) askFor({ text: t, each: true, linked: true, ...g.need }, [g.why], []); else tool([g.why]) } else if (g.kind === "menu") tool([], { menu: true })
       if (linked.guess || linked.keep) post({ from: "tool", lines: [], ...(linked.guess ? { alone: t } : {}), ...(linked.keep ? { keep: linked.keep } : {}) })
       return
     }
     // A message that leans on what was read in the files, or that the rules can't link, is first made whole.
     const talk = alone || again ? [] : talkOf(log), point = talk.length > 0 && leans(tidy(t, now().ctx.v).text)
     if (point && hear(t, now().ctx).kind === "none") {
-      if (gpu && wordsReady.get()) { const out = await write(wholeTurns(talk, t), 60, undefined, "Linking this to what we said before"), q = out === null ? null : whole(out, talk, t); if (q) { tool([`I read that as "${q}".`]); await read(q, false, true); return } }
+      if (gpu && wordsReady.get()) {
+        // The model picks among the filters that fit the records shown last. It only proposes, and the person says whether that is what they meant.
+        const base = b?.query && (b.query.via ?? b.query.find), confirm = (text: string, value: unknown) => { const ask: Ask = { slot: "reword", text: `Do you mean ${text}?`, options: [{ label: "Yes", value }, { label: "No", value: "" }] }; setWaiting({ clarify: ask.text, key: "linked", text: t, ask }); tool([ask.text], { ask }) }
+        if (base) {
+          const from = choices(t, now().ctx.v, base), lines = [...from.keys()], out = lines.length ? await write(pickTurns(t, lines), 64, ruleGrammar(lines), "Linking this to what we said before") : null, rule = picked(out ?? "", from)
+          if (rule) { const q: Query = { ...b!.query!, where: { combinator: "and", rules: [...b!.query!.where.rules, rule] } }; confirm(understood(q), q); return }
+        }
+        const out = await write(wholeTurns(talk, t), 60, undefined, "Linking this to what we said before"), q = out === null ? null : whole(out, talk, t); if (q) { confirm(`"${q}"`, q); return }
+      }
       else if (b?.files) { setWaiting(undefined); tool(["I searched for this together with your question before it."]); await look(`${t} ${talk.at(-1)![0]}`); return }
     }
     const web = webAsk(t); if (web) { setWaiting(undefined); await wikipedia(web); return }
@@ -231,6 +239,7 @@ export const Chat = () => {
     else if (h.kind === "flow") await go(h.flow, h.slots)
     else if (h.kind === "keep") { desk.standing([...now().standing, ...h.rules]); setWaiting(undefined); tool([`From now on I'll only use records ${h.rules.map(say).join(" and ")}.`, "You can see this above the box where you type, and remove it there."]) }
     else if (h.kind === "clarify") { const ask: Ask = { slot: "", text: h.ask, options: h.options }; setWaiting({ clarify: h.ask, key: h.key, text: t, ask }); tool([h.ask], { ask }) }
+    else if (h.kind === "none" && h.need) { setWaiting(undefined); askFor({ text: t, each: true, ...h.need }, [h.why], desk.find(t).hits) }
     else if (gpu && wordsReady.get() && !again && now().ctx.v.types.size) await reword(t)
     else if (!now().docs.length && !now().ctx.v.types.size) { setWaiting(undefined); tool([h.why]) }
     else {
@@ -244,7 +253,8 @@ export const Chat = () => {
     post({ from: "you", lines: [o.label] })
     if (m?.ask?.slot === "suggest") { await go(...fromQuery(o.value)); return }
     const w = waiting; if (!w) return
-    if ("clarify" in w) { if (w.key === "lookup") { if (o.value) await go("lookup", { thing: o.value }); else { setWaiting(undefined); await look(w.text) } } else if (w.key === "reword") { setWaiting(undefined); if (o.value) await read(String(o.value), true); else await look(w.text) }
+    if ("clarify" in w) { if (w.key === "lookup") { if (o.value) await go("lookup", { thing: o.value }); else { setWaiting(undefined); await look(w.text) } } else if (w.key === "linked") { setWaiting(undefined); if (!o.value) tool(["All right. Please say it in other words, or name what you mean."]); else if (typeof o.value === "string") await read(o.value, false, true); else await ask1(o.value as Query, []) }
+      else if (w.key === "reword") { setWaiting(undefined); if (o.value) await read(String(o.value), true); else await look(w.text) }
       else if (w.key === "rule") { const l = learning.current; learning.current = undefined; setWaiting(undefined); if (o.value === "yes") { setWorking(true); await desk.addText(w.text); setWorking(false); tool(["Done, the rule is saved. You can see it or remove it on the Facts page, under All sentences."]); if (l) await ask1(l.query, [{ field: "quality", operator: l.not ? "!=" : "=", value: l.then }]) }
         else if (o.value === "once" && l) await ask1(l.query, l.rules, [`For this question, I take "${readable(l.then)}" to mean ${readable(plural(l.type))} ${l.rules.map(say).join(" and ")}.`])
         else if (l) await go("rule", { find: { find: l.type }, then: l.then, learn: { text: l.text, query: l.query, ...(l.not ? { not: true } : {}) } })
@@ -314,7 +324,7 @@ export const Chat = () => {
       {m.web && m.web.map((a, i) => i === 0 ? <div key={a.url}><p><b>{a.title}</b></p><p>{a.text}</p><p><a href={a.url} target="_blank" rel="noreferrer">Read it on Wikipedia</a></p></div> : <p key={a.url} className="dim">{i === 1 ? "Other pages: " : ""}<a href={a.url} target="_blank" rel="noreferrer">{a.title}</a></p>)}
       {(m.alone || m.keep) && m.id === log.at(-1)?.id && <div className="options">{m.alone && <button disabled={off} onClick={() => { const t = m.alone!; post({ from: "you", lines: [`${t} (a new question)`] }); void read(t, false, true) }}>I meant a new question</button>}{m.keep && <button disabled={off} onClick={() => { desk.standing([...now().standing, ...m.keep!]); tool([`From now on I'll only use records ${m.keep!.map(say).join(" and ")}.`]) }}>Use this for every question</button>}</div>}
       {m.need && m.id === log.findLast((x) => x.need)?.id && <div className="options">{m.need.files.map((f) => <button key={f.doc + f.page} disabled={off} onClick={() => load(m.need!, f)}>{f.name}{f.page > 0 && `, page ${f.page + 1}`}</button>)}{m.need.parts > 0 && <button disabled={off} onClick={() => { const r = desk.find(m.need!.text); tool(["These parts share a word with your question. They don't give the answer by themselves."], { found: { list: r.hits, words: wordsIn(m.need!.text) } }) }}>Show where the files mention it</button>}</div>}
-      {m.wait && m.id === log.at(-1)?.id && <Waiter need={m.wait} off={off} done={() => { const q = m.wait!.text; tool([`Back to your question: "${q}".`]); void read(q, false, true) }} />}
+      {m.wait && m.id === log.at(-1)?.id && <Waiter need={m.wait} off={off} done={() => { const q = m.wait!.text; tool([`Back to your question: "${q}".`]); void read(q, false, !m.wait!.linked) }} />}
       {m.outside && <div className="options"><button disabled={off} onClick={() => void wikipedia(plainWords(m.outside!), m.topic)}>Search Wikipedia for "{`${plainWords(m.outside)} ${m.topic ?? ""}`.trim()}"<span>Sends only these words to Wikipedia.</span></button>{gpu && wordsReady.get() && <button disabled={off} onClick={() => void general(m.outside!)}>Ask the AI anyway<span>From its own memory, which can be wrong.</span></button>}{docs.length > 0 && <button disabled={off} onClick={() => askFor({ text: m.outside! }, [], [])}>It is in my files, let me show you</button>}</div>}
       {m.cites && <Cites list={m.cites} />}{m.found && <Passages list={m.found.list} words={m.found.words} />}
       {m.columns && docs.some((d) => d.id === m.columns) && (m.id === last?.id || again.has(m.id)) && <details><summary>Check what the columns mean</summary><ColumnForm doc={docs.find((d) => d.id === m.columns)!} /></details>}

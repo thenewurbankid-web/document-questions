@@ -49,6 +49,8 @@ Messages can go on from the last answer: "how many of those are delivered", "who
 
 When a figure is missing, the chat asks where to find it, opens that picture or page in the conversation, and goes back to the question once you have marked it. You can also just type the figure.
 
+Sizes are matched by their word and unit: "40 ft wide" uses the width, "over 2000 rupees" the price. When two figures fit, as in "over 2000", it asks which one. When the model reads a message that the rules can't, it asks "Do you mean ...?" before anything is answered.
+
 When it doesn't know a describing word, as in "find open orders", it asks how to tell, shows which records your explanation covers, and uses it once or keeps it as a rule.
 
 ## Questions your files don't answer

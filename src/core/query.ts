@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { plural, readable } from "./ace.ts"
-import { say } from "./english.ts"
+import { join, say } from "./english.ts"
 import { distance } from "./names.ts"
 import type { Triple } from "./types.ts"
 
@@ -54,7 +54,8 @@ const clause = (r: Rule, t: TypeInfo | undefined, similar?: boolean): string | n
   return null
 }
 const factor: Record<string, number> = { sqft: 1, sqyd: 9, acre: 43560, cent: 435.6, gunta: 1089, sqm: 10.7639, hectare: 107639 }
-export const convert = (n: number, from: string, to: string) => from === to ? n : factor[from] && factor[to] ? n * factor[from]! / factor[to]! : null
+const long: Record<string, number> = { ft: 1, foot: 1, feet: 1, inch: 1 / 12, yd: 3, yard: 3, m: 3.28084, metre: 3.28084, meter: 3.28084, cm: 0.0328084, mm: 0.00328084, km: 3280.84 }
+export const convert = (n: number, from: string, to: string) => { if (from === to) return n; for (const f of [factor, long]) if (f[from] && f[to]) return n * f[from]! / f[to]!; return null }
 /** The unit most values of a property use. Plain numbers in a filter are read in it. */
 export const mainUnit = (p: Prop) => { const n = new Map<string, number>(); for (const [x, c] of p.values) { const u = amount(x)?.u; if (u) n.set(u, (n.get(u) ?? 0) + c) } return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "" }
 const unitName = (u: string) => ({ sqyd: "sq yd", sqft: "sq ft", acre: "acres", INR: "₹" }[u] ?? u)
@@ -157,7 +158,7 @@ export const run = Effect.fn("query.run")(function* <E>(q: Query, v: Vocab, ask:
     headline = ns.length ? fmt(n, main) : `No ${readable(q.of)} found`
     if (ns.length && main === "sqyd") detail.push(`That is ${fmt(n * 9, "sqft")}.`); else if (ns.length && main === "sqft") detail.push(`That is ${fmt(n / 9, "sqyd")}.`)
     if (ns.length) detail.push(`I ${{ sum: "added up", average: "averaged", min: "compared", max: "compared" }[q.want]} ${label(ns.length, own.length ? q.find : base)}.`)
-    if (q.want === "min" || q.want === "max") { const hit = found.find((f) => convert(f.m!.n, f.m!.u, main) === n); if (hit) top = hit.x; if (hit) detail.push(`It belongs to ${readable(hit.x)}.`) }
+    if (q.want === "min" || q.want === "max") { const tied = [...new Set(found.filter((f) => convert(f.m!.n, f.m!.u, main) === n).map((f) => f.x))]; if (tied.length === 1) top = tied[0]; if (tied.length) detail.push(`It belongs to ${tied.length > 5 ? `${tied.length} of them, such as ${readable(tied[0]!)}` : join(tied.map(readable))}.`) }
     const missing = subjects.length - found.length
     if (missing) detail.push(`${label(missing, own.length ? q.find : base)} had no ${readable(q.of)}, so ${missing === 1 ? "it is" : "they are"} not in this figure.`)
     if (odd) detail.push(`${label(odd, base)} left out, because the unit is missing or can't be converted.`)

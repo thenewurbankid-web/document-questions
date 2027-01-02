@@ -203,7 +203,7 @@ export type Heard =
   | { readonly kind: "flow"; readonly flow: FlowId; readonly slots: Slots }
   | { readonly kind: "keep"; readonly rules: ReadonlyArray<Rule> }
   | { readonly kind: "clarify"; readonly ask: string; readonly key: string; readonly options: ReadonlyArray<Option> }
-  | { readonly kind: "none"; readonly why: string; readonly close: ReadonlyArray<Suggestion> }
+  | { readonly kind: "none"; readonly why: string; readonly close: ReadonlyArray<Suggestion>; readonly need?: { readonly kind: string; readonly prop?: string } }
 /** Talk about the conversation itself. */
 export const aside = (t: string): "why" | "asked" | "thanks" | "mind" | undefined => { const s = t.trim().toLowerCase().replace(/[?.!]+$/, ""); return /^(why|how come|are you sure|how (did|do) you (get|know|work|find|count).*|where (did|does) (that|this|it) come from)$/.test(s) ? "why" : /^(what did i (just )?(ask|say)|what (have|did) i asked?( before| so far)?|(what was )?my (last|previous|earlier) (question|message)s?)$/.test(s) ? "asked" : /^(thanks?|thank you|thx|ty|great|nice|cool|perfect)( (a lot|so much|you))?$/.test(s) ? "thanks" : /^(what do you (understand|know|remember)( so far)?|what are we talking about)$/.test(s) ? "mind" : undefined }
 /** Words that leave the choice to the tool, so they are not searched for. */
@@ -286,7 +286,7 @@ const heard = (typed: string, text: string, ctx: Context, question: boolean): He
   const r = interpret(text, v, ctx.project.phrases, ctx.project.alias, ctx.memory)
   if (r.kind === "filter") return { kind: "keep", rules: r.rules }
   if (r.kind === "clarify") return { kind: "clarify", ask: r.ask, key: r.choices[0]?.key ?? "", options: r.choices.map((c) => o(c.label, c.value)) }
-  if (r.kind === "unknown") return { kind: "none", why: r.why, close: ctx.suggest(text, 3) }
+  if (r.kind === "unknown") return { kind: "none", why: r.why, close: ctx.suggest(text, 3), ...(r.need ? { need: r.need } : {}) }
   const q = r.query, notes = [...r.notes, ...(r.skipped.length ? [`I left out ${r.skipped.map((x) => `"${x}"`).join(", ")}, because I don't know what it means here.`] : [])]
   if (r.skipped.length) {
     const names = new Set([...v.types.values()].flatMap((t) => [...t.props.values()].filter((p) => p.kind === "name").flatMap((p) => [...p.values.keys()])).filter((x) => !/\d/.test(x)))

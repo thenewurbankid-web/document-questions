@@ -4,6 +4,7 @@ import { type Context, type Heard, hear, type Learn } from "./flows.ts"
 import { type Choice, interpret } from "./interpret.ts"
 import { isGroup, type Query, type Rule, type Want } from "./query.ts"
 import { backed, type Turn } from "./rewrite.ts"
+import { extreme, sizes } from "./sizes.ts"
 import { tidy } from "./tidy.ts"
 import type { Src } from "./types.ts"
 
@@ -96,16 +97,17 @@ export const follow = (typed: string, ctx: Context, b: Before, sure = false): Li
   const asks = /\bwho(?:m|se)?\b/.test(low) ? "who" : /\bwhen\b/.test(low) ? "when" : undefined
   const r = interpret(bare || "list", v, ctx.project.phrases, ctx.project.alias, { ...ctx.memory, find: base })
   if (r.kind === "clarify") return ok({ kind: "clarify", ask: r.ask, key: r.choices[0]?.key ?? "", options: r.choices.map((c: Choice) => ({ label: c.label, value: c.value })) })
-  if (r.kind === "unknown") return null
+  const sized = sizes(low, v).sizes.length > 0 || !!extreme(low)
+  if (r.kind === "unknown") return r.need && sized && (refers || about || narrow.test(rest) || !/\b(?:how|what)\b/.test(low)) && ![...v.types.keys()].some((n) => n !== base && mentions(n)) ? ok({ kind: "none", why: r.why, close: [], need: r.need }) : null
   const q = r.kind === "query" ? r.query : undefined, added = (r.kind === "filter" ? r.rules : q!.where.rules) as ReadonlyArray<Rule>, strange = r.kind === "query" ? r.skipped : []
   const newNoun = q && q.find !== base && q.find !== was.find && mentions(q.find), named = (n: string) => mentions(n) || mentions(n.split("-").pop()!), num = (n?: string) => !!n && t.props.get(n)?.kind === "num"
   // A whole question with its own subject stands alone, unless it points back.
   const short = !newNoun && !added.length && !strange.length && !mentions(base) && !(q && v.types.get(q.find)?.props.size && newNoun) && bare.split(" ").length <= 5
-  if (!refers && !about && !narrow.test(rest) && !short && (!asks || bare.split(" ").length > 4 || /\b(?:most|least|highest|lowest|largest|smallest)\b/.test(low))) return null
+  if (!refers && !about && !narrow.test(rest) && !short && !(sized && !newNoun && !mentions(base)) && (!asks || bare.split(" ").length > 4 || /\b(?:most|least|highest|lowest|largest|smallest)\b/.test(low))) return null
   if (!refers && !about && !narrow.test(rest) && mentions(base) && q) return null
 
   let find = was.find, via = was.via, want: Want = was.want, of = was.of
-  const how: Want | undefined = /\bhow many\b|\bcount\b|\bnumber of\b/.test(low) ? "count" : /\b(?:total|sum|how much|add .*up|altogether)\b/.test(low) ? "sum" : /\b(?:average|mean)\b/.test(low) ? "average" : /\b(?:highest|largest|biggest|most|maximum)\b/.test(low) ? "max" : /\b(?:lowest|smallest|least|minimum|cheapest)\b/.test(low) ? "min" : /^(?:which|list|show|name|what are|who are|give)\b/.test(rest) ? "list" : undefined
+  const how: Want | undefined = /\bhow many\b|\bcount\b|\bnumber of\b/.test(low) ? "count" : /\b(?:total|sum|how much|add .*up|altogether)\b/.test(low) ? "sum" : /\b(?:average|mean)\b/.test(low) ? "average" : /\b(?:highest|largest|biggest|most|maximum)\b/.test(low) ? "max" : /\b(?:lowest|smallest|least|minimum|cheapest)\b/.test(low) ? "min" : extreme(low) ? extreme(low)!.want : /^(?:which|list|show|name|what are|who are|give)\b/.test(rest) ? "list" : undefined
   if (how) want = how
   let left = strange
   if (asks && !newNoun) {
@@ -119,7 +121,7 @@ export const follow = (typed: string, ctx: Context, b: Before, sure = false): Li
     else return null
     want = how ?? "list"; of = undefined; left = strange.slice(1)
   } else if (q && num(q.find) || q?.of && !num(q.find) && how !== "count") {
-    of = num(q!.find) ? q!.find : was.of && !named(q!.of!) ? was.of : q!.of; if (!num(of) && !v.types.get(was.find)?.props.has(of!)) return null
+    of = num(q!.find) ? q!.find : was.of && !named(q!.of!) && !extreme(low) ? was.of : q!.of; if (!num(of) && !v.types.get(was.find)?.props.has(of!)) return null
     if (want === "list" || want === "count") want = how && how !== "count" ? how : "sum"
   } else if (newNoun) { if (!t.props.has(q!.find)) return null; find = q!.find; via = base; want = how ?? (was.want === "count" ? "count" : "list"); of = undefined }
   else if (q && q.find === base && was.via && mentions(base)) { find = base; via = undefined; if (!how && want !== "count") want = "list" }

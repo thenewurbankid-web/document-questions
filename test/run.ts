@@ -14,7 +14,7 @@ import { suggestions } from "../src/core/suggest.ts"
 import { columnsOf } from "../src/core/mapping.ts"
 import { columnNames } from "../src/core/rewrite.ts"
 import { plain } from "../src/core/english.ts"
-import { conditions } from "../src/core/ruling.ts"
+import { choices, conditions, picked } from "../src/core/ruling.ts"
 import { articles, inArticle, known, webAsk } from "../src/core/outside.ts"
 import { cited, otherWords, passages, searcher, together } from "../src/core/sources.ts"
 import type { Doc, Word } from "../src/core/types.ts"
@@ -106,6 +106,14 @@ for (const talk of talks) { let b: Before | undefined; for (const [q, want] of t
 { const asks = (q: string) => { const h = hear(q, ctx), s = h.kind === "flow" && h.slots["learn"] ? next(h.flow, h.slots, ctx) : undefined; return s && "ask" in s ? s.ask.text.split("?")[0] : null }
   assert.deepEqual(["open orders", "find open orders", "which orders are urgent", "orders from bob"].map(asks), ["How do I tell if an order is open", "How do I tell if an order is open", "How do I tell if an order is urgent", null])
   assert.deepEqual(["they are not delivered", "it has no order date", "blah blah"].map((t) => explained(t, "order", ctx).map((r) => `${r.field} ${r.operator}`)), [["quality !="], ["order-date lacks"], []]) }
+// The model may only pick a line that stands for a filter.
+{ const from = choices("2,500 rupees", v, "order"); assert.deepEqual(picked("orders with a price over 2,500", from), { field: "price", operator: ">", value: "2500" }); assert.equal(picked("orders that are nice", from), undefined) }
+// The word and the unit decide which figure is meant, and the person is asked when two fit.
+{ const read = (q: string, c: Context = ctx) => { const h = hear(q, c); return h.kind === "flow" ? (h.slots["rules"] ?? []).map((r: any) => `${r.field} ${r.operator} ${r.value}`).join("; ") : h.kind === "clarify" ? h.options.map((x) => x.label).join(" or ") : h.kind === "none" && h.need ? `needs ${h.need.prop ?? "a figure"}` : h.kind }
+  for (const [q, want] of [["orders over 2,000 rupees", "price > 2000"], ["total quantity of orders over 2000 rupees", "price > 2000"], ["orders over 2000", "quantity or price"], ["orders with a quantity of 15", "quantity = 15"], ["orders between 1000 and 2000 rupees", "price between 1000,2000"], ["orders 40 ft wide", "needs width"], ["orders of 3k rs or more", "price >= 3000"]] as const) assert.equal(read(q), want, q)
+  const c2: Context = { ...ctx, v: vocab([["Road-1", "type", "road", 0], ["Road-1", "width", "40 ft", 1], ["Road-1", "area", "500 sqft", 2], ["Road-2", "type", "road", 3], ["Road-2", "width", "25 ft", 4], ["Plot-1", "type", "plot", 5], ["Plot-1", "area", "200 sqyd", 6]] as any) }
+  for (const [q, want] of [["roads 40 ft wide", "width = 40"], ["40 ft roads", "width = 40"], ["roads wider than 10 m", "width > 32.8084"], ["roads not wider than 30 feet", "width <= 30"], ["plots over 1800 sq ft", "area > 200"], ["plots 40 ft wide", "needs width"]] as const) assert.equal(read(q, c2), want, q)
+  const l = follow("only the ones 40 ft wide", c2, { query: { find: "road", want: "list", where: { combinator: "and", rules: [] } }, things: ["Road-1", "Road-2"] })!.heard; assert.ok(l.kind === "flow" && l.slots["rules"][0].field === "width") }
 assert.deepEqual(["and who pays for water", "when does it end", "how many orders"].map(leans), [true, true, false])
 assert.equal(whole("who pays for the water of the shop", [["how long is the shop lease", "Three years."]], "and who pays for the water"), "who pays for the water of the shop"); assert.equal(whole("what did Ravi Kumar pay", [["how long is the lease", "Three years."]], "and what did he pay"), null)
 assert.match(inArticle(["rza"], { title: "Wu-Tang Clan", url: "", text: "It is a group. Its members include RZA and GZA." })!, /RZA/); assert.equal(inArticle(["tan"], { title: "Wu-Tang Clan", url: "", text: "" }), null)

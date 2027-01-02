@@ -2,6 +2,7 @@ import nlp from "compromise"
 import { plural, readable, singular } from "./ace.ts"
 import { distance } from "./names.ts"
 import { all, type Query, type Rule, type Vocab, type Want } from "./query.ts"
+import { extreme, figure, type Found, type Size, sizeRule, sizes } from "./sizes.ts"
 import type { Guide } from "./types.ts"
 
 export interface Choice { readonly label: string; readonly key: string; readonly value: string }
@@ -9,17 +10,17 @@ export type Reading =
   | { readonly kind: "query"; readonly query: Query; readonly notes: ReadonlyArray<string>; readonly skipped: ReadonlyArray<string> }
   | { readonly kind: "filter"; readonly rules: ReadonlyArray<Rule> }
   | { readonly kind: "clarify"; readonly ask: string; readonly choices: ReadonlyArray<Choice> }
-  | { readonly kind: "unknown"; readonly why: string }
+  | { readonly kind: "unknown"; readonly why: string; /** The figure that would settle it. */ readonly need?: { readonly kind: string; readonly prop?: string } }
 
-const stop = new Set("a an the of in on at by to for from with and or is are was were be been do does did done have has had tell me please show give list find get what which who whom whose how many much number no nos count total sum add up calculate compute all any each every there their its it i we you my our can could would should that this these those as per about then than more less after before since between without except excluding exclude not left only also same average mean highest lowest largest smallest biggest most least maximum minimum portion part details detail records record entries value values up nothing make made makes been happen happened please pls are from adding added all both only missing lacking numbers nos about".split(" "))
+const stop = new Set("a an the of in on at by to for from with and or is are was were be been do does did done have has had tell me please show give list find get what which who whom whose how many much number no nos count total sum add up calculate compute all any each every there their its it i we you my our can could would should that this these those as per about then than more less after before since between without except excluding exclude not left only also same average mean highest lowest largest smallest biggest most least maximum minimum portion part details detail records record entries value values up nothing make made makes been happen happened please pls are from adding added all both only missing lacking numbers nos about altogether".split(" "))
 /** Letters only, with common spelling variants folded together (ksh/x, th/t, dh/d, ph/f, double letters). */
 export const core = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/KSH/g, "X").replace(/PH/g, "F").replace(/([TDBGKC])H/g, "$1").replace(/EE/g, "I").replace(/OO/g, "U").replace(/([A-Z])\1/g, "$1")
 interface Tok { t: string; used: boolean; root: string; typed: string }
 
 export const interpret = (text: string, v: Vocab, phrases: NonNullable<Guide["phrases"]>, aliases: ReadonlyMap<string, string>, memory: Readonly<Record<string, string>>): Reading => {
   if (!v.types.size) return { kind: "unknown", why: "I have no facts yet. Add a file first, and then ask me again." }
-  const low = text.toLowerCase().replace(/[’']/g, "")
-  const toks: Array<Tok> = low.split(/[^a-z0-9./-]+/).map((t) => t.replace(/^[.\-/]+|[.\-/]+$/g, "")).filter(Boolean).map((t) => ({ t, used: false, root: t, typed: t }))
+  const cut = sizes(text.toLowerCase().replace(/[’']/g, ""), v), low = cut.text, end = extreme(low)
+  const toks: Array<Tok> = low.split(/[^a-z0-9./-]+/).map((t) => t.replace(/^[.\-/]+|[.\-/]+$/g, "")).filter(Boolean).map((t) => ({ t, used: /^qqsize\d+$/.test(t) || (!!end && end.word.split(" ").includes(t)), root: t, typed: t }))
   // compromise supplies dictionary forms, so "selling", "sells" and "sold" are one word.
   const roots = new Map<string, string>()
   for (const s of nlp(low).compute("root").json() as Array<any>) for (const t of s.terms) if (t.root) roots.set(t.normal || t.text, t.root)
@@ -122,7 +123,7 @@ export const interpret = (text: string, v: Vocab, phrases: NonNullable<Guide["ph
     else notes.push(`${readable(plural(n.name))[0]!.toUpperCase()}${readable(plural(n.name)).slice(1)} are kept as their own kind of record, so they were never part of this total.`)
   }
 
-  const want: Want = /\b(average|mean)\b/.test(low) ? "average" : /\b(highest|largest|biggest|most|maximum|max)\b/.test(low) ? "max" : /\b(lowest|smallest|least|minimum|min)\b/.test(low) ? "min" : /\b(how many|count|number of)\b/.test(low) ? "count" : /\b(total|sum|calculate|compute|how much|add(?:ing|ed)? up|add|adding)\b/.test(low) ? "sum" : "list"
+  const want: Want = end ? end.want : /\b(average|mean)\b/.test(low) ? "average" : /\b(highest|largest|biggest|most|maximum|max)\b/.test(low) ? "max" : /\b(lowest|smallest|least|minimum|min)\b/.test(low) ? "min" : /\b(how many|count|number of)\b/.test(low) ? "count" : /\b(total|sum|calculate|compute|how much|add(?:ing|ed)? up|add|adding)\b/.test(low) ? "sum" : "list"
   const numeric = (n: string) => props.get(n)?.kind === "num"
   // "How much did they spend" asks for the amount of money, whatever the files call it.
   toks.forEach((x, i) => { if (x.used || !/^(spend|spends|spent|cost|costs|paid|pay|pays|worth|money|amount|price|value)$/.test(x.t) || nouns.some((n) => numeric(n.name))) return; const p = [...props.values()].filter((p) => p.kind === "num" && [...p.units].some((u) => /^[A-Z]{3}$/.test(u))).sort((a, b) => b.things - a.things)[0]; if (p) { nouns.push({ name: p.name, at: i }); x.used = true; notes.push(`I took "${x.typed}" to mean the ${readable(p.name)}.`) } })
@@ -132,10 +133,31 @@ export const interpret = (text: string, v: Vocab, phrases: NonNullable<Guide["ph
     const nums = nouns.filter((n) => numeric(n.name)), others = nums.filter((n) => !stop.has(n.name)); of = (others[0] ?? nums[0])?.name
     if (others.length) for (const n of nums) if (stop.has(n.name)) nouns.splice(nouns.indexOf(n), 1)
   }
+  // "40 ft wide", "over 2000 rupees", "the widest": the word and the unit decide which figure is meant.
+  const sizable = (() => {
+    const has = (t?: string) => !!t && [...(v.types.get(t)?.props.values() ?? [])].some((p) => p.kind === "num"), by = nouns.filter((n) => !v.types.has(n.name) && !numeric(n.name)).flatMap((n) => [...v.types.values()].filter((t) => t.props.has(n.name)).map((t) => t.name))
+    const said = [type, ...nouns.map((n) => n.name), ...by].filter(has) as Array<string>, named = nouns.some((n) => v.types.has(n.name)) ? said : [...said, memory["find"]].filter(has) as Array<string>
+    return [...new Set(named.length ? named : nouns.some((n) => v.types.has(n.name)) ? nouns.filter((n) => v.types.has(n.name)).map((n) => n.name) : [...v.types.keys()].filter(has))]
+  })()
+  const settle = (s: Pick<Size, "said" | "dim" | "unit"> & Partial<Size>, named?: string): { t: string; got: Found } | undefined => { const tried = sizable.map((t) => ({ t, got: figure(s, v.types.get(t)!, named, memory) })); return tried.find((x) => "prop" in x.got && typeof x.got.prop === "object") ?? tried.find((x) => "ask" in x.got) ?? tried[0] }
+  const unsettled = (x: { t: string; got: Found } | undefined): Reading | undefined => !x ? { kind: "unknown", why: "I have no figures to compare yet." } : "ask" in x.got ? { kind: "clarify", ask: x.got.ask, choices: x.got.among.map((p) => ({ label: readable(p.name), key: (x.got as { key: string }).key, value: p.name })) } : "missing" in x.got ? { kind: "unknown", why: x.got.missing, need: { kind: x.t, ...(x.got.prop ? { prop: x.got.prop } : {}) } } : undefined
+  let sizedType: string | undefined
+  for (const [k, s] of cut.sizes.entries()) {
+    const at = toks.findIndex((x) => x.t === `qqsize${k}`), after = toks[at + 1], noun = nouns.filter((n) => numeric(n.name) && (n.at < at && at - n.at <= 3 || n.at === at + 1) && (n.name !== of || Math.abs(n.at - at) === 1)).sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0]
+    if (after && !s.unit && s.op !== "=" && !noun) {
+      if (nouns.some((n) => n.at === at + 1)) return { kind: "unknown", why: `I can't yet pick records by how many ${after.t} they have.` }
+      if (!after.used && !stop.has(after.t)) return { kind: "unknown", why: `I don't know what "${s.said} ${after.typed}" measures in these files.` }
+    }
+    const x = settle(s, noun?.name), bad = unsettled(x); if (bad) return bad
+    const g = x!.got as { prop: { name: string }; note?: string }; rules.push(sizeRule(s, v.types.get(x!.t)!.props.get(g.prop.name)!, negAt(at))); if (g.note) notes.push(g.note); sizedType ??= x!.t
+    if (noun && noun.name !== of) nouns.splice(nouns.indexOf(noun), 1)
+  }
+  if (end && !of) { const x = settle({ dim: end.dim, said: end.word }), bad = unsettled(x); if (bad) return bad; of = (x!.got as { prop: { name: string } }).prop.name; sizedType ??= x!.t }
   const finds = nouns.filter((n) => n.name !== of && !(numeric(n.name) && want !== "list")).map((n) => n.name)
   let find = finds.find((n) => v.types.has(n)) ?? finds[0]
   if (!find && lack.length) find = lack[0]!.name
   if (!find && type) find = type
+  if (!find && sizedType && !/\b(exclud\w*|except|without|ignor\w*|skip|omit)\b/.test(low)) find = memory["find"] && v.types.has(memory["find"]) ? memory["find"] : sizedType
 
   const months = "january|february|march|april|may|june|july|august|september|october|november|december", month = new RegExp(`\\b(?:in|during|for|of) (${months})(?: ((?:19|20)\\d\\d))?\\b`).exec(low)
   const years = month ? null : /\b(in|during|after|since|before|from)\s+((?:19|20)\d\d)\b/.exec(low)
@@ -171,8 +193,6 @@ export const interpret = (text: string, v: Vocab, phrases: NonNullable<Guide["ph
     const d = [...(base?.props.values() ?? [])].find((p) => p.kind === "date"), m = String(months.split("|").indexOf(month[1]!) + 1).padStart(2, "0")
     if (d) { const ys = month[2] ? [month[2]] : [...new Set([...d.values.keys()].filter((x) => x.slice(6, 8) === m).map((x) => x.slice(1, 5)))].sort(), span = (y: string): Rule => ({ field: d.name, operator: "between", value: [`${y}-${m}-01`, `${y}-${m}-31`] }); rules.push(...(ys.length > 1 ? [all(...ys.map(span))].map((g) => ({ ...g, combinator: "or" }) as unknown as Rule) : [span(ys[0] ?? "0000")])); toks.forEach((x) => { if (x.t === month[1] || x.t === month[2]) x.used = true }) }
   }
-  const cmp = /\b(more than|over|above|greater than|at least|less than|under|below|at most)\s+([\d,.]+)/.exec(low)
-  if (cmp) { const p = nouns.find((n) => numeric(n.name))?.name ?? [...(base?.props.values() ?? [])].find((x) => x.kind === "num")?.name; if (p) { rules.push({ field: p, operator: { "at least": ">=", "at most": "<=" }[cmp[1]!] ?? (/less|under|below/.test(cmp[1]!) ? "<" : ">"), value: cmp[2]!.replace(/,/g, "").replace(/\.$/, "") }); of = want === "sum" ? of : of; toks.forEach((x) => { if (x.t.replace(/,/g, "") === cmp[2]!.replace(/,/g, "") || /^(over|above|under|below|greater)$/.test(x.t)) x.used = true }) } }
   if (["sum", "average", "min", "max"].includes(want) && !of) of = [...(v.types.get(find)?.props.values() ?? []), ...(base?.props.values() ?? [])].find((p) => p.kind === "num")?.name
   // Something measured on a picture has an estimated area, not an area.
   if (of) { const has = (x?: string) => x && (v.types.get(find!)?.props.has(x) || base?.props.has(x)); if (!has(of)) { const est = `estimated-${of}`; if (has(est)) { of = est; notes.push("These figures are estimates, measured on a picture.") } } }
