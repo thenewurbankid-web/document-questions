@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react"
 import { factAce, readable, valueAce } from "../core/ace.ts"
 import { factFrom } from "../core/project.ts"
-import { fmt } from "../core/query.ts"
+import { roles, value } from "../core/english.ts"
 import type { Suggestion } from "../core/prose.ts"
 import type { Fact, Val } from "../core/types.ts"
 import { desk, useDesk } from "../desk.ts"
 import { canRunModels, removeModels, wordModel, wordsReady } from "../services.ts"
 
-const show = (v: Val) => v.k === "num" ? fmt(v.n, v.u) : readable(valueAce(v))
-const label = (f: Fact) => f.property === "type" ? "is a" : f.property === "quality" ? "is" : readable(f.property)
+const show = (v: Val) => v.k === "num" && !v.u && v.n > 1800 && v.n < 2200 ? String(v.n) : value(valueAce(v))
+const label = (f: Fact) => f.property === "type" ? "is a" : f.property === "quality" ? "is" : roles[f.property] ?? readable(f.property)
 export const SuggestionCard = ({ s }: { s: Suggestion }) => {
   const [fixing, setFixing] = useState(false)
   // Untouched rows keep the fact as it was read. A changed row is read again from what was typed.

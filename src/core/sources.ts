@@ -33,7 +33,7 @@ export const passages = (docs: ReadonlyArray<Doc>, project: Project): ReadonlyAr
   return out.map((p, id) => ({ ...p, id }))
 }
 const term = (t: string) => { const w = singular(t.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")); return w || null }
-const wordsIn = (t: string) => [...new Set(t.split(/[^\p{L}\p{N}]+/u).filter((w) => w && !everyday.has(w.toLowerCase()) && !/^(a|an|of|in|on|at|by|to|or|be|it|i|we|me|my|do|did|any|there|can|could|would|about|written|say|says|said|tell)$/i.test(w)))]
+export const wordsIn = (t: string) => [...new Set(t.split(/[^\p{L}\p{N}]+/u).filter((w) => w && !everyday.has(w.toLowerCase()) && !/^(a|an|of|in|on|at|by|to|or|be|it|i|we|me|my|do|did|any|there|can|could|would|about|written|say|says|said|tell)$/i.test(w)))]
 export const searcher = (list: ReadonlyArray<Passage>) => {
   const index = new MiniSearch<Passage>({ fields: ["text", "about"], processTerm: term, searchOptions: { boost: { text: 2 }, prefix: (t) => t.length > 3 && !/\d/.test(t), fuzzy: (t) => /\d/.test(t) ? false : t.length > 7 ? 2 : t.length > 3 ? 1 : false } })
   index.addAll(list)
@@ -59,3 +59,12 @@ export const cited = (out: string, hits: ReadonlyArray<Passage>, question: strin
   const numbers = m[2]!.match(/\d[\d,./-]*\d|\d/g) ?? []
   return numbers.every((n) => from.text.includes(n)) && backed(m[2]!, `${from.text} ${question} yes`) ? [{ text: m[2]!, from }] : []
 })
+
+/** Other words a file may use for the same thing, for when a search finds nothing. */
+export const wordTurns = (question: string): ReadonlyArray<Turn> => [
+  { role: "system", content: "A search of some documents found nothing. Give other common words that the documents may use for the main things in the question. Write six single words, separated by commas. Leave out names." },
+  { role: "user", content: "what does the doctor charge" }, { role: "assistant", content: "fee, physician, cost, consultation, payment, clinic" },
+  { role: "user", content: question }
+]
+export const wordGrammar = 'root ::= w ", " w ", " w ", " w ", " w ", " w\nw ::= [a-z]+'
+export const otherWords = (out: string) => [...new Set(out.replace(/<think>[\s\S]*?<\/think>/g, "").toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2 && !everyday.has(w)))].slice(0, 6)

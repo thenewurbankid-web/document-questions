@@ -39,7 +39,7 @@ export const plain = (ace: string): string => {
   return s.split(/("[^"]*")/).map((x) => x[0] === '"' ? x : x.replace(/(\p{L}|\d)-(?=\p{L}|\d)/gu, "$1 ")).join("")
 }
 
-const roles: Record<string, string> = { doer: "who", object: "what", recipient: "to whom" }
+export const roles: Record<string, string> = { doer: "who", object: "what", recipient: "to whom" }
 /** New facts as a short list. What happened in one event stays on one line. */
 export const told = (facts: ReadonlyArray<Fact>): ReadonlyArray<string> => {
   const events = new Map(facts.filter((f) => f.property === "type" && f.value.k === "name" && f.value.v.endsWith("-event")).map((f) => [f.thing, (f.value as { v: string }).v.replace(/-event$/, "")])), seen = new Set<string>()

@@ -4,7 +4,7 @@ import { type Action, type Ask, fill, type FlowId, grouped, hear, menu, next, ty
 import { matcher, type Option } from "../core/fuzzy.ts"
 import { plain, say } from "../core/english.ts"
 import { conditions, ruleGrammar, ruleTurns } from "../core/ruling.ts"
-import { answerGrammar, answerTurns, type Cited, cited, type Passage } from "../core/sources.ts"
+import { answerGrammar, answerTurns, type Cited, cited, otherWords, type Passage, wordGrammar, wordsIn, wordTurns } from "../core/sources.ts"
 import type { Turn } from "../core/rewrite.ts"
 import type { PastSearch } from "../services.ts"
 import { columnsOf } from "../core/mapping.ts"
@@ -26,7 +26,6 @@ type Waiting = { readonly flow: FlowId; readonly slots: Slots; readonly ask: Ask
 let id = 0
 /** Something changed elsewhere that the conversation should show. */
 const on = (name: string, f: (detail: any) => void) => { const g = (e: Event) => f((e as CustomEvent).detail); window.addEventListener(name, g); return () => window.removeEventListener(name, g) }
-const words = (t: string) => t.split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2 || /\d/.test(w))
 const intro: Msg = { id: 0, from: "tool", lines: ["What do you want to know?"] }
 
 /** The panel talks only through this component, so a model can take over the same place later. */
@@ -82,11 +81,13 @@ export const Chat = () => {
   }
   /** Looks through the words of every file. With the model it also answers, using only the parts it found. */
   const look = async (t: string, ai = gpu && wordsReady.get()) => {
-    const { hits, missing } = desk.find(t); desk.searched({ text: t })
+    let { hits, missing } = desk.find(t); desk.searched({ text: t })
+    let looked = t
+    if (!hits.length && ai && wordsIn(t).length) { const more = otherWords(await write(wordTurns(t), 40, wordGrammar, "Trying other words") ?? ""), again = more.length ? desk.find(more.join(" ")) : undefined; if (again?.hits.length) { const used = more.filter((w) => !again.missing.includes(w)); tool([`Your files don't use those words, so I looked for ${used.map((w) => `"${w}"`).join(", ")} instead.`]); hits = again.hits; missing = []; looked = `${t} ${used.join(" ")}` } }
     if (!hits.length) { const near = now().ctx.suggest(t, 3); tool([missing.length ? `I couldn't find ${missing.map((w) => `"${w}"`).join(" or ")} anywhere in your files.` : "I couldn't find that in your files.", near.length ? "You could ask one of these instead:" : "Try other words, or the name of a person, place or number in the files."], near.length ? { ask: { slot: "suggest", text: "", options: near.map((c) => ({ label: c.text, value: c.query })) } } : {}); return }
-    const out = ai ? await write(answerTurns(t, hits), 220, answerGrammar(hits.length), "Reading the parts that match") : null, lines = out ? cited(out, hits, t) : [], found = { list: hits, words: words(t) }, files = new Set(hits.map((h) => h.name)).size
+    const out = ai ? await write(answerTurns(t, hits), 220, answerGrammar(hits.length), "Reading the parts that match") : null, lines = out ? cited(out, hits, t) : [], found = { list: hits, words: wordsIn(looked) }, files = new Set(hits.map((h) => h.name)).size
     if (lines.length) tool([], { cites: lines })
-    tool([`${lines.length ? "This comes from" : out !== null ? "These parts don't answer it clearly, so please check them yourself. I found" : "I found"} ${hits.length === 1 ? "1 part" : `${hits.length} parts`} of ${files === 1 ? [...files ? [hits[0]!.name] : []][0] : `${files} files`}${missing.length ? `, but nothing about ${missing.map((w) => `"${w}"`).join(" or ")}` : ""}.`], { found })
+    tool([`${lines.length ? "This comes from" : out !== null ? "These parts don't answer it clearly, so please check them yourself. I found" : "I found"} ${hits.length === 1 ? "1 part" : `${hits.length} parts`} of ${files === 1 ? [...files ? [hits[0]!.name] : []][0] : `${files} files`}${missing.length && !lines.length ? `, but nothing about ${missing.map((w) => `"${w}"`).join(" or ")}` : ""}.`], { found })
     // An open question about these very parts is worth settling now.
     const near = new Set(hits.flatMap((h) => h.src ? h.src.words.map((w) => `${h.src!.doc} ${h.src!.page} ${w}`) : [])), d = now().project.doubts.find((x) => x.src?.words.some((w) => near.has(`${x.src!.doc} ${x.src!.page} ${w}`)))
     if (d) { const ask: Ask = { slot: "doubt", text: `One thing I wasn't sure about here: ${d.text}`, options: d.kind === "same" ? [{ label: "Yes, the same", value: "same" }, { label: "No, different", value: "apart" }] : [{ label: "Show me in the file", value: "show" }, { label: "It is fine as it is", value: "settle" }] }; setWaiting({ clarify: ask.text, key: `doubt:${d.id}`, text: t, ask }); tool([ask.text], { ask }) }
