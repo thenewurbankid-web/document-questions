@@ -128,6 +128,7 @@ export const desk = {
   propose: (list: ReadonlyArray<Suggestion>) => desk.edit((e) => ({ ...e, proposed: [...e.proposed, ...list] })),
   settle: (id: string) => desk.edit((e) => ({ ...e, settled: [...e.settled, id] })),
   draw: (doc: string, d: Drawing) => desk.edit((e) => ({ ...e, drawings: { ...e.drawings, [doc]: d } })),
+  forgetOne: (k: string) => { const { [k]: _, ...memory } = state.memory; put({ memory }); void save() },
   remember: (k: string, v: string) => { put({ memory: { ...state.memory, [k]: v } }); void save() },
   forget: () => { put({ memory: {} }); void save() },
   standing: (r: ReadonlyArray<Rule>) => { put({ standing: r }); void save() },

@@ -51,6 +51,14 @@ The chat asks for one missing thing at a time. When it doesn't have the whole, i
 
 The sum is done in code, in the unit most parts use, with acres, square yards, square feet, cents, guntas, hectares and square metres converted. A plot that appears in several deeds is counted once. Deeds that name no plot are counted on their own, and the answer says so. Each line of the answer links to the facts behind it. No model reads or guesses a number.
 
+## Conversations
+
+Messages can go on from the last answer: "how many of those are delivered", "who bought them", "what about Ravi", "only in April", "open the second one", "what is its price". The reply always says how it was read, and "I meant a new question" asks it on its own. On the Chat page, "What I understand" shows what is being asked, what "those" means, which filters count and what is unclear. Changing a line there asks the question again. All of it is worked out from the chat itself, so it still works after reopening an old one.
+
+When a figure is missing, the chat asks where to find it, opens that picture or page in the conversation, and goes back to the question once you have marked it. You can also just type the figure.
+
+When it doesn't know a describing word, as in "find open orders", it asks how to tell, shows which records your explanation covers, and uses it once or keeps it as a rule.
+
 ## Questions your files don't answer
 
 The chat first says that the files don't mention it. You can then ask elsewhere, and the answer is marked as not from your files. With the model on, "Ask the AI anyway" answers from the model's own memory, which is often wrong about names. "Search Wikipedia" shows the words it will send and sends only those, when you press it or ask for it ("search wikipedia for ..."). Neither kind of answer is saved as a fact.

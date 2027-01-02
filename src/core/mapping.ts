@@ -20,11 +20,13 @@ export const isoDate = (s: string): string | null => {
 }
 const currency: Record<string, string> = { "₹": "INR", "$": "USD", "€": "EUR", "£": "GBP", "rs": "INR", "inr": "INR", "usd": "USD", "eur": "EUR", "gbp": "GBP" }
 /** Reads "1,200.50", "₹ 500", "18%", "40 kg". */
+/** People write one unit in many ways: sq ft, sq. ft., square feet, sft. */
+const areaName = (s: string) => { const u = s.toLowerCase().replace(/[^a-z]/g, "").replace(/^square/, "sq"); return /^(sqft|sqfeet|sqfoot|sft)$/.test(u) ? "sqft" : /^(sqyd|sqyds|sqyard|sqyards|syd)$/.test(u) ? "sqyd" : /^(sqm|sqmt|sqmtr|sqmtrs|sqmetre|sqmetres|sqmeter|sqmeters)$/.test(u) ? "sqm" : undefined }
 export const measure = (s: string): Val | null => {
   const m = /^\s*(₹|\$|€|£|Rs\.?|INR|USD|EUR|GBP)?\s*(-?[\d,]*\.?\d+)\s*(%|[A-Za-z][A-Za-z. ]{0,11})?\s*(?:\/-)?\s*$/i.exec(s)
   if (!m) return null
   const n = numberOf(m[2]!); if (n === null) return null
-  const u = m[1] ? currency[m[1].toLowerCase().replace(".", "")] : m[3] === "%" ? "percent" : m[3] ? currency[m[3].toLowerCase()] ?? noun(m[3].replace(/\./g, "")) : undefined
+  const u = m[1] ? currency[m[1].toLowerCase().replace(".", "")] : m[3] === "%" ? "percent" : m[3] ? currency[m[3].toLowerCase()] ?? areaName(m[3]) ?? noun(m[3].replace(/\./g, "")) : undefined
   return u ? { k: "num", n, u } : { k: "num", n }
 }
 

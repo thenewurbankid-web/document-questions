@@ -89,6 +89,8 @@ export interface Answer {
   readonly headline: string; readonly failed?: boolean; readonly detail: ReadonlyArray<string>
   readonly things: ReadonlyArray<{ readonly name: string; readonly from: ReadonlyArray<string> }>
   readonly records: ReadonlyArray<string>
+  /** The one with the largest or smallest figure. */
+  readonly top?: string
   readonly ace: ReadonlyArray<string>; readonly steps: ReadonlyArray<string>; readonly proof: ReadonlyArray<number>
 }
 export const plan = (q: Query, v: Vocab): Array<string> => {
@@ -109,7 +111,7 @@ export const run = Effect.fn("query.run")(function* <E>(q: Query, v: Vocab, ask:
     ace.push(text)
     return yield* ask(text)
   })
-  let failed = ""; const compared: Array<string> = []
+  let failed = "", top: string | undefined; const compared: Array<string> = []
   const evalSet = (g: Group): Effect.Effect<Map<string, ReadonlyArray<number>>, E> => Effect.gen(function* () {
     const parts: Array<Map<string, ReadonlyArray<number>>> = []
     const usable = g.rules.filter((r) => isGroup(r) || r.operator === "has" || r.operator === "lacks" || (r.value !== "" && r.value !== undefined && r.value !== null))
@@ -122,6 +124,7 @@ export const run = Effect.fn("query.run")(function* <E>(q: Query, v: Vocab, ask:
       parts.push(new Map((r.rows ?? []).map((x) => [x.values[0]!, x.proof])))
     }
     for (const [r, c] of cl) if (!c) {
+      if (r.field === "itself") { const only = new Set(r.value as ReadonlyArray<string>); parts.push(new Map([...(t?.things ?? [])].filter((x) => only.has(x)).map((x) => [x, []]))); continue }
       const p = t?.props.get(r.field), unit = p?.kind === "num" ? mainUnit(p) : ""
       steps.push(`I kept the ${readable(plural(base))} ${say(r)}${q.similar && r.operator === "=" ? ", close spellings included" : ""}.`)
       if (unit && r.operator !== "has" && r.operator !== "lacks") compared.push(`The ${readable(r.field)} in the filter is read in ${unitName(unit)}.`)
@@ -154,10 +157,10 @@ export const run = Effect.fn("query.run")(function* <E>(q: Query, v: Vocab, ask:
     headline = ns.length ? fmt(n, main) : `No ${readable(q.of)} found`
     if (ns.length && main === "sqyd") detail.push(`That is ${fmt(n * 9, "sqft")}.`); else if (ns.length && main === "sqft") detail.push(`That is ${fmt(n / 9, "sqyd")}.`)
     if (ns.length) detail.push(`I ${{ sum: "added up", average: "averaged", min: "compared", max: "compared" }[q.want]} ${label(ns.length, own.length ? q.find : base)}.`)
-    if (q.want === "min" || q.want === "max") { const hit = found.find((f) => convert(f.m!.n, f.m!.u, main) === n); if (hit) detail.push(`It belongs to ${readable(hit.x)}.`) }
+    if (q.want === "min" || q.want === "max") { const hit = found.find((f) => convert(f.m!.n, f.m!.u, main) === n); if (hit) top = hit.x; if (hit) detail.push(`It belongs to ${readable(hit.x)}.`) }
     const missing = subjects.length - found.length
     if (missing) detail.push(`${label(missing, own.length ? q.find : base)} had no ${readable(q.of)}, so ${missing === 1 ? "it is" : "they are"} not in this figure.`)
     if (odd) detail.push(`${label(odd, base)} left out, because the unit is missing or can't be converted.`)
   }
-  return { query: q, headline, detail, things: [...things].map(([name, from]) => ({ name, from })), records: [...records.keys()], ace, steps, proof: [...proof].sort((x, y) => x - y) } satisfies Answer
+  return { query: q, headline, detail, things: [...things].map(([name, from]) => ({ name, from })), records: [...records.keys()], ...(top ? { top } : {}), ace, steps, proof: [...proof].sort((x, y) => x - y) } satisfies Answer
 })

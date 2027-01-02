@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react"
 import { pageAsk, parseReading } from "../core/reading.ts"
 import type { Box } from "../core/numbers.ts"
 import type { Mark } from "../core/types.ts"
-import { desk } from "../desk.ts"
+import { desk, useDesk } from "../desk.ts"
 import { useAt } from "./FileView.tsx"
 import { canRunModels, Eyes, type PictureModel, pictureModels, removeModels, runtime } from "../services.ts"
 
@@ -33,8 +33,9 @@ export const WithAI = ({ label, run, busy, children }: { label: string; run: (m:
 
 type Pair = readonly [string, string]
 /** Names one region and holds its facts. Everything here ends up in the knowledge base. */
-export const TagForm = ({ mark, kind = "", name: named = "", fact = "", picture, onSave, onDelete, children }: { mark: Mark; kind?: string; /** Filled in when the chat asked for this tag. */ name?: string; fact?: string; picture?: () => ImageData | null; onSave: (m: Pick<Mark, "name" | "kind" | "facts">) => void; onDelete: () => void; children?: ReactNode }) => {
-  const [name, setName] = useState(mark.name || named), [what, setWhat] = useState(mark.kind || kind), [facts, setFacts] = useState<ReadonlyArray<Pair>>([...mark.facts, [mark.facts.length ? "" : fact, ""]]), [msg, setMsg] = useState("")
+export const TagForm = ({ mark, kind = "", name: named = "", fact = "", picture, onSave, onDelete, children, measured }: { /** Its area is worked out from the scale. */ measured?: boolean; mark: Mark; kind?: string; /** Filled in when the chat asked for this tag. */ name?: string; fact?: string; picture?: () => ImageData | null; onSave: (m: Pick<Mark, "name" | "kind" | "facts">) => void; onDelete: () => void; children?: ReactNode }) => {
+  const { at } = useAt(), { ctx } = useDesk(), want = at && "want" in at ? at.want as { kind: string; prop: string } : undefined, next = want?.kind && !mark.name ? `${want.kind[0]!.toUpperCase()}${want.kind.slice(1)} ${(ctx.v.types.get(want.kind)?.things.size ?? 0) + 1}` : ""
+  const [name, setName] = useState(mark.name || named || next), [what, setWhat] = useState(mark.kind || kind || want?.kind || ""), [facts, setFacts] = useState<ReadonlyArray<Pair>>([...mark.facts, [mark.facts.length ? "" : fact || (measured || !want ? "" : want.prop), ""]]), [msg, setMsg] = useState("")
   // In the chat the form can open below the picture, out of sight.
   const form = useRef<HTMLFormElement>(null); useEffect(() => { form.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }) }, [])
   const put = (i: number, p: Pair) => setFacts((f) => { const n = f.map((x, j) => j === i ? p : x); return n.at(-1)!.some(Boolean) ? [...n, ["", ""]] : n })
