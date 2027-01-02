@@ -18,15 +18,16 @@ import { factAce } from "./ace.ts"
  */
 export type FlowId = "count" | "total" | "list" | "lookup" | "compare" | "gaps" | "edit" | "group" | "find" | "tag" | "tell" | "rule" | "open"
 export const menu: ReadonlyArray<{ readonly id: FlowId; readonly label: string; readonly hint: string }> = [
+  // The first four are shown at once, the rest after "More".
+  { id: "find", label: "Search the files", hint: "Where something is written" },
   { id: "count", label: "Count", hint: "How many records match" },
-  { id: "total", label: "Total", hint: "Add up, average, largest or smallest" },
   { id: "list", label: "List or find", hint: "Show the records that match" },
+  { id: "edit", label: "Add or fix a fact", hint: "You say it, I save it after your yes" },
+  { id: "total", label: "Total", hint: "Add up, average, largest or smallest" },
   { id: "lookup", label: "Look up one record", hint: "Everything known about one thing" },
   { id: "compare", label: "Compare two", hint: "Two records or two names side by side" },
   { id: "group", label: "Group", hint: "Counts and totals for each name or year" },
-  { id: "find", label: "Search the files", hint: "Where something is written" },
   { id: "gaps", label: "Gaps and doubts", hint: "What is missing or uncertain" },
-  { id: "edit", label: "Add or fix a fact", hint: "You say it, I save it after your yes" },
   { id: "tag", label: "Tag part of a file", hint: "Mark a region and add its facts" },
   { id: "rule", label: "Teach me a rule", hint: "Such as: orders with no date are incomplete" }
 ]
@@ -201,6 +202,8 @@ export type Heard =
   | { readonly kind: "keep"; readonly rules: ReadonlyArray<Rule> }
   | { readonly kind: "clarify"; readonly ask: string; readonly key: string; readonly options: ReadonlyArray<Option> }
   | { readonly kind: "none"; readonly why: string; readonly close: ReadonlyArray<Suggestion> }
+/** Words that leave the choice to the tool, so they are not searched for. */
+export const anything = (t: string) => /^(any ?thing|any|every ?thing|all|all of (it|them)|some ?thing|what ?ever|not sure|no idea|idk|i (do not|don'?t) know|you (choose|pick|decide))$/i.test(t.trim().replace(/[.!?]+$/, ""))
 /** Reads typed text only as a way into one of the flows. */
 export const hear = (typed: string, ctx: Context, question = false): Heard => {
   const { text, read } = tidy(typed, ctx.v), h = heard(typed.trim(), text, ctx, question)
@@ -208,7 +211,7 @@ export const hear = (typed: string, ctx: Context, question = false): Heard => {
 }
 const heard = (typed: string, text: string, ctx: Context, question: boolean): Heard => {
   const low = text.trim().toLowerCase().replace(/[?.!]+$/, ""), { v } = ctx
-  if (/^(help|menu|hi|hello|start|options|what can you do.*)$/.test(low)) return { kind: "menu" }
+  if (/^(help|menu|hi+|hey+|hello|hi there|good (?:morning|afternoon|evening)|start|options|what can you do.*)$/.test(low)) return { kind: "menu" }
   const pick = menu.find((m) => m.label.toLowerCase() === low || m.id === low); if (pick) return { kind: "flow", flow: pick.id, slots: {} }
   if (/^(gaps?|doubts?|questions?|(show|list|find|any)( me)?( the| all)? (gaps|doubts|questions)|what('s| is) (missing|unclear|uncertain))/.test(low)) return { kind: "flow", flow: "gaps", slots: {} }
   const show = /^(?:open|show|see|go to|view)(?: me)?(?: (?:my|the|all|your))* (facts?|records|files?|documents|table|suggestions?|history|past chats|chats)$/.exec(low)

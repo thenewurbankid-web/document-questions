@@ -76,7 +76,7 @@ export const columnTurns = (file: string, heads: ReadonlyArray<string>, samples:
   { role: "user", content: `File: ${file.replace(/\.\w+$/, "")}\n${heads.map((h, i) => `${i + 1}. ${h || "(no heading)"}${(samples[i] ?? []).length && samples[i]!.every((s) => yesNo(s)) ? " (yes or no)" : ""}: ${(samples[i] ?? []).map((s) => s.slice(0, 40)).join("; ")}`).join("\n")}` }
 ]
 /** A yes or no column must get a describing word, such as sold, paid or active, so that "is not sold" reads well. */
-export const columnGrammar = (samples: ReadonlyArray<ReadonlyArray<string>>) => `root ::= "row = " name ${samples.map((s, i) => `"\\n${i + 1} = " ${s.length && s.every(yesNo) ? "quality" : "name"}`).join(" ")}\nquality ::= [a-z]+ ("ed" | "id" | "ld" | "nt" | "en" | "ve" | "al" | "le" | "ew" | "ue")\nname ::= word (" " word)? (" " word)?\nword ::= [a-z]+`
+export const columnGrammar = (samples: ReadonlyArray<ReadonlyArray<string>>) => `root ::= "row = " name ${samples.map((s, i) => `"\\n${i + 1} = " ${s.length && s.every(yesNo) ? "quality" : "name"}`).join(" ")}\nquality ::= [a-xz]+ ("ed" | "id" | "ld" | "nt" | "en" | "ve" | "al" | "le" | "ew" | "ue")\nname ::= word (" " word)? (" " word)?\nword ::= [a-z]+`
 export const columnNames = (out: string, n: number): { readonly type: string; readonly names: ReadonlyArray<string> } | null => {
   const got = new Map([...out.replace(/<think>[\s\S]*?<\/think>/g, "").matchAll(/^(row|\d+) = ([a-z ]{2,40})$/gm)].map((m) => [m[1]!, m[2]!.trim()]))
   return got.has("row") ? { type: got.get("row")!, names: Array.from({ length: n }, (_, i) => got.get(String(i + 1)) ?? "") } : null

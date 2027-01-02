@@ -193,8 +193,9 @@ export const pictureModels = [
 export type PictureModel = (typeof pictureModels)[number]
 /** Models need the browser's access to the graphics chip. */
 export const canRunModels = async () => !!(await (navigator as any).gpu?.requestAdapter().catch(() => null))
-/** Whether the person has already agreed to download the word model. */
-export const wordsReady = { get: () => { try { return localStorage.getItem("word-model") === "yes" } catch { return false } }, set: () => { try { localStorage.setItem("word-model", "yes") } catch { /* private window */ } } }
+/** Whether the person has downloaded the word model and wants it used. "off" means it is downloaded but resting. */
+const wordFlag = () => { try { return localStorage.getItem("word-model") } catch { return null } }
+export const wordsReady = { get: () => wordFlag() === "yes", had: () => wordFlag() !== null, set: (on = true) => { try { localStorage.setItem("word-model", on ? "yes" : "off") } catch { /* private window */ } } }
 export const removeModels = async () => { try { localStorage.removeItem("word-model") } catch { /* private window */ } for (const k of await caches.keys()) if (/^(transformers|webllm)/.test(k)) await caches.delete(k) }
 export class Eyes extends Context.Service<Eyes, {
   readonly load: (m: PictureModel, say: Say) => Effect.Effect<unknown, EngineError>

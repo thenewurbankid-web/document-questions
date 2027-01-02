@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { plural, readable } from "../core/ace.ts"
-import { type Action, type Ask, fill, type FlowId, grouped, hear, menu, next, type Panel, type Slots } from "../core/flows.ts"
+import { type Action, anything, type Ask, fill, type FlowId, grouped, hear, menu, next, type Panel, type Slots } from "../core/flows.ts"
 import { matcher, type Option } from "../core/fuzzy.ts"
 import { plain, say } from "../core/english.ts"
 import { conditions, ruleGrammar, ruleTurns } from "../core/ruling.ts"
@@ -31,7 +31,7 @@ const intro: Msg = { id: 0, from: "tool", lines: ["What do you want to know?"] }
 /** The panel talks only through this component, so a model can take over the same place later. */
 export const Chat = () => {
   const { ctx, standing, busy, view, docs } = useDesk(), chat = useRef<string>(crypto.randomUUID()), [past, setPast] = useState(false), place = useRef(0)
-  const [log, setLog] = useState<ReadonlyArray<Msg>>([intro]), [text, setText] = useState(""), [waiting, setWaiting] = useState<Waiting>(), [working, setWorking] = useState(false), [step, setStep] = useState(""), [gpu, setGpu] = useState(false)
+  const [log, setLog] = useState<ReadonlyArray<Msg>>([intro]), [text, setText] = useState(""), [waiting, setWaiting] = useState<Waiting>(), [working, setWorking] = useState(false), [step, setStep] = useState(""), [gpu, setGpu] = useState<boolean>()
   useEffect(() => { void canRunModels().then(setGpu) }, [])
   const end = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null)
   useEffect(() => { const log = end.current?.closest(".log"); if (log) log.scrollTop = log.scrollHeight }, [log, working])
@@ -72,6 +72,12 @@ export const Chat = () => {
     try { return await runtime.runPromise(Effect.gen(function* () { const w = yield* Words; yield* w.load(setStep); wordsReady.set(); setStep(doing); return yield* w.write(turns, max, grammar) })) }
     catch (e) { tool([`The AI model could not run: ${(e as Error).message}`]); return null } finally { setWorking(false); setStep("") }
   }
+  /** Turning it on loads it at once, so the wait and any problem show here and not in the middle of a question. */
+  const turnOn = async () => {
+    setWorking(true); setStep("Loading the model")
+    try { await runtime.runPromise(Effect.gen(function* () { const w = yield* Words; yield* w.load(setStep) })); wordsReady.set(); tool(["The AI is on. Ask in your own words, and I'll use it when the plain rules aren't enough. Counts and totals still come from the rules."]) }
+    catch (e) { tool([`The AI model could not start here: ${(e as Error).message}`, "Everything else still works without it."]) } finally { setWorking(false); setStep("") }
+  }
   /** The model only rewords the question. The person confirms the wording, and the rules work out the answer. */
   const reword = async (t: string) => {
     setWaiting(undefined)
@@ -80,7 +86,8 @@ export const Chat = () => {
     else await look(t, out !== null)
   }
   /** Looks through the words of every file. With the model it also answers, using only the parts it found. */
-  const look = async (t: string, ai = gpu && wordsReady.get()) => {
+  const look = async (t: string, ai = !!gpu && wordsReady.get()) => {
+    if (anything(t)) { const ideas = now().ctx.suggest("", 5), names = now().docs.slice(0, 5).map((d) => d.name); tool([names.length ? `You have ${new Intl.ListFormat("en").format([...names, ...(now().docs.length > 5 ? [`${now().docs.length - 5} more files`] : [])])}.` : "There are no files yet. Add one first.", ...(ideas.length ? ["You could ask one of these, or type a name, place or number to look for."] : [])], ideas.length ? { ask: { slot: "suggest", text: "", options: ideas.map((c) => ({ label: c.text, value: c.query })) } } : {}); return }
     let { hits, missing } = desk.find(t); desk.searched({ text: t })
     let looked = t
     if (!hits.length && ai && wordsIn(t).length) { const more = otherWords(await write(wordTurns(t), 40, wordGrammar, "Trying other words") ?? ""), again = more.length ? desk.find(more.join(" ")) : undefined; if (again?.hits.length) { const used = more.filter((w) => !again.missing.includes(w)); tool([`Your files don't use those words, so I looked for ${used.map((w) => `"${w}"`).join(", ")} instead.`]); hits = again.hits; missing = []; looked = `${t} ${used.join(" ")}` } }
@@ -179,7 +186,7 @@ export const Chat = () => {
     <div className="log" onScroll={(e) => { if (e.currentTarget.clientHeight) place.current = e.currentTarget.scrollTop }}>{log.filter((m) => !m.ai || (m.id === log.at(-1)?.id && !working)).map((m) => <div key={m.id} className={`msg ${m.from}`}>
       {m.lines.map((l, i) => <p key={i}>{l}</p>)}
       {m.id === 0 && !log.some((x) => x.from === "you") && <div className="examples">{ctx.suggest("", 5).map((x) => <button key={x.text} disabled={off} onClick={() => ask(x)}>{x.text}</button>)}</div>}
-      {m.menu && <div className="menu">{menu.map((x) => <button key={x.id} disabled={working || !!busy || (!ctx.v.types.size && x.id !== "edit")} onClick={() => start(x.id, x.label)}><b>{x.label}</b><span>{x.hint}</span></button>)}</div>}
+      {m.menu && <div className="menu">{(again.has(m.id) ? menu : menu.slice(0, 4)).map((x) => <button key={x.id} disabled={working || !!busy || (!ctx.v.types.size && x.id !== "edit")} onClick={() => start(x.id, x.label)}><b>{x.label}</b><span>{x.hint}</span></button>)}{!again.has(m.id) && <button className="link" onClick={() => setAgain((x) => new Set(x).add(m.id))}>More actions</button>}</div>}
       {m.ask && <Options ask={m.ask} live={(m.id === last?.id || m.ask.slot === "suggest") && !working} pick={(o) => void choose(o, m)} />}
       {m.ai && <div className="options"><button onClick={() => { const a = m.ai!; setWaiting(undefined); void (a.for === "question" ? reword(a.text) : a.for === "rule" ? means(a.text, a.slots!) : look(a.text, true)) }}>{{ question: "Let an AI model work out what I mean", rule: "Let an AI model work out which records I mean", answer: "Let an AI model read these parts and answer" }[m.ai.for]}<span>{wordsReady.get() ? "Runs in this browser." : `${wordModel.gb} GB download, once. Runs in this browser.`}</span></button></div>}
       {m.cites && <Cites list={m.cites} />}{m.found && <Passages list={m.found.list} words={m.found.words} />}
@@ -194,7 +201,8 @@ export const Chat = () => {
       {!waiting && text.trim() && asks.length > 0 && <div className="typed">{asks.map((x) => <button key={x.text} disabled={off} onClick={() => ask(x)}>{x.text}</button>)}</div>}
       {typed.length > 0 && <div className="typed">{typed.map((o, i) => <button key={i} onClick={() => { setText(""); void choose(o) }}>{o.label}</button>)}</div>}
       <form onSubmit={(e) => { e.preventDefault(); void send() }}><input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={waiting ? "Type to search the choices" : "Type a question"} aria-label="Message" /><button className="primary" disabled={working || !text.trim()}>Send</button></form>
-      <button className="link can" disabled={off} onClick={() => { setWaiting(undefined); tool(["I can help with any of these. You can also just ask in your own words."], { menu: true }) }}>What can you do?</button>
+      <div className="under">{gpu === true && (wordsReady.get() ? <span>The AI is on. <button className="link" disabled={off} onClick={() => { wordsReady.set(false); tool(["The AI is off. It stays downloaded, so turning it on again is quick."]) }}>Turn off</button></span> : <button disabled={off} onClick={() => void turnOn()}>Turn on AI{wordsReady.had() ? "" : ` (${wordModel.gb} GB download, once)`}</button>)}{gpu === false && <span>AI can't run in this browser. It needs a recent Chrome or Edge with graphics support (WebGPU).</span>}
+      <button className="link can" disabled={off} onClick={() => { setWaiting(undefined); tool(["I can help with any of these. You can also just ask in your own words."], { menu: true }) }}>What can you do?</button></div>
     </div></aside>
 }
 const fromQuery = (q: any): [FlowId, Slots] => { const s = { find: { find: q.find, ...(q.via ? { via: q.via } : {}) }, rules: q.where.rules, ready: true }; return q.want === "count" || q.want === "list" ? [q.want, s] : ["total", { ...s, want: q.want, of: { of: q.of, find: q.via ?? q.find } }] }

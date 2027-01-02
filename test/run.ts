@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { engine } from "./engine.mjs"
-import { hear, next, type Context } from "../src/core/flows.ts"
+import { anything, hear, next, type Context } from "../src/core/flows.ts"
 import { build, noEdits } from "../src/core/project.ts"
 import { factAce } from "../src/core/ace.ts"
 import { countAlong, fitSizes, sizesIn } from "../src/core/numbers.ts"
@@ -76,5 +76,6 @@ assert.equal(cited("[1] The rent of Rs 12,000 a month is paid to Asha Rao.", hit
 // What the person settles about the columns of one file holds for every file with the same headings.
 const key = columnsOf(docs[0]!)[0]!.key, renamed = build(docs, [], { ...noEdits, columns: { [key]: { type: "sale", names: { Item: "product", Quantity: "" } } } }).sentences.map((x) => x.text)
 assert.ok(renamed.includes("Order-1001 is a sale.") && renamed.includes("Steel-Bolts is a product of Order-1001.") && !renamed.some((x) => / quantity of /.test(x)))
+assert.ok(anything("Anything") && anything("idk") && !anything("anything about rent"))
 assert.deepEqual(columnNames("row = order\n1 = order number\n2 = customer", 2), { type: "order", names: ["order number", "customer"] })
 console.log(`${checks.length + typed.length} questions, ${rules.length} rules and ${project.sentences.length} sentences are right`)
