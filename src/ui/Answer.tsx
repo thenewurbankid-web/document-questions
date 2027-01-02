@@ -4,6 +4,7 @@ import { reply, value } from "../core/english.ts"
 import type { Sentence } from "../core/types.ts"
 import { Said, Strict } from "./Said.tsx"
 import { type Answered, desk, now, type Side } from "../desk.ts"
+import type { Line, Worked } from "../core/needs.ts"
 
 const label = value
 export const Sources = ({ list, limit = 12 }: { list: ReadonlyArray<Sentence>; limit?: number }) => {
@@ -27,3 +28,18 @@ export const Result = ({ a, compact }: { a: Answered; compact?: boolean }) => {
 export const SideBySide = ({ s }: { s: Side }) => <div className="result"><p className="headline small">{s.title}</p>
   <div className="scroll"><table className="plain"><thead>{s.head.some(Boolean) && <tr>{s.head.map((h, i) => <th key={i}>{h}</th>)}</tr>}</thead><tbody>{s.rows.map((r) => <tr key={r[0]}>{r.map((c, i) => i ? <td key={i}>{c}</td> : <th key={i}>{c}</th>)}</tr>)}</tbody></table></div>
   <details><summary>{s.sources.length} facts behind this</summary><Strict /><Sources list={s.sources} /></details></div>
+
+const sentences = (proof: ReadonlyArray<number>) => [...new Set(proof)].map((i) => now().project.sentences[i]).filter((x): x is Sentence => !!x)
+/** Where one number comes from: a link to the file when there is one source, the list when there are more. */
+const From = ({ l }: { l: Line }) => {
+  const list = sentences(l.proof), at = list.find((s) => s.src[0])?.src[0], doc = at && now().docs.find((d) => d.id === at.doc)
+  if (!list.length) return <span className="dim">{l.figure === "none" ? "you said there are none" : ""}</span>
+  if ((l.count ?? 1) <= 1 && at && doc) return <button className="link" onClick={() => desk.openSrc(at)}>{doc.name}{doc.pages.length > 1 ? `, page ${at.page + 1}` : ""}</button>
+  return <details><summary>{list.length} facts</summary><Sources list={list} limit={8} /></details>
+}
+/** An area worked out in code from facts. Each line says where its number comes from. */
+export const WorkedOut = ({ w }: { w: Worked }) => <div className="result">
+  <p className="reply"><b>{w.title}</b></p>{w.also.length > 0 && <p className="dim">That is {w.also.join(" or ")}.</p>}
+  <p className="dim">{w.how} Worked out from your facts, not read from a file.</p>
+  <div className="scroll"><table className="plain"><tbody>{w.lines.map((l) => <tr key={l.label}><th>{l.label}</th><td>{l.figure}</td><td><From l={l} /></td></tr>)}{w.result && <tr><th>{w.result.label}</th><td><b>{w.result.figure}</b></td><td /></tr>}</tbody></table></div>
+  {w.notes.map((n) => <p key={n} className="note">{n}</p>)}</div>

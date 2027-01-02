@@ -10,13 +10,14 @@ import { all, amount, convert, fmt, isGroup, mainUnit, plan, type Query, type Ru
 import { mainTypes, nextFilters, type Suggestion } from "./suggest.ts"
 import { tidy } from "./tidy.ts"
 import type { Doc, Fact, Src } from "./types.ts"
-import { factAce } from "./ace.ts"
+import { factAce, noun } from "./ace.ts"
+import { areaAce, areaIn, areasOf, type Need, needFor, type NeedPart, partChoices, workOut, type Worked } from "./needs.ts"
 
 /**
  * The chat without a model: a fixed menu of flows. Each flow asks for what it needs, one choice at a time,
  * and every choice comes from the loaded facts. Nothing outside the menu is attempted.
  */
-export type FlowId = "count" | "total" | "list" | "lookup" | "compare" | "gaps" | "edit" | "group" | "find" | "tag" | "tell" | "rule" | "open"
+export type FlowId = "count" | "total" | "list" | "lookup" | "compare" | "gaps" | "edit" | "group" | "find" | "tag" | "tell" | "rule" | "open" | "need"
 export const menu: ReadonlyArray<{ readonly id: FlowId; readonly label: string; readonly hint: string }> = [
   // The first four are shown at once, the rest after "More".
   { id: "find", label: "Search the files", hint: "Where something is written" },
@@ -32,14 +33,17 @@ export const menu: ReadonlyArray<{ readonly id: FlowId; readonly label: string; 
   { id: "rule", label: "Teach me a rule", hint: "Such as: orders with no date are incomplete" }
 ]
 export type Slots = Readonly<Record<string, any>>
-export interface Context { readonly v: Vocab; readonly project: Project; readonly memory: Readonly<Record<string, string>>; readonly standing: ReadonlyArray<Rule>; readonly suggest: (t: string, n?: number) => ReadonlyArray<Suggestion>; readonly docs?: ReadonlyArray<Doc>; /** The file the person is looking at. */ readonly here?: Src }
-export interface Ask { readonly slot: string; readonly text: string; readonly options: ReadonlyArray<Option>; readonly free?: boolean; readonly say?: ReadonlyArray<string> }
+export interface Context { readonly v: Vocab; readonly project: Project; readonly memory: Readonly<Record<string, string>>; readonly standing: ReadonlyArray<Rule>; readonly suggest: (t: string, n?: number) => ReadonlyArray<Suggestion>; readonly docs?: ReadonlyArray<Doc>; /** The file the person is looking at. */ readonly here?: Src; /** Areas worked out from other areas, such as roads. */ readonly needs?: ReadonlyArray<Need> }
+/** A file shown with a question, open for tagging, with the tag's name, kind and fact filled in. */
+export type Shown = Src & { readonly tag: true; readonly need: { readonly name: string; readonly kind: string; readonly fact: string } }
+export interface Ask { readonly slot: string; readonly text: string; readonly options: ReadonlyArray<Option>; readonly free?: boolean; readonly say?: ReadonlyArray<string>; readonly file?: Shown; /** The answer is kept under this key, so it is asked only once. */ readonly keep?: string }
 export type Action =
   | { readonly do: "query"; readonly query: Query }
   | { readonly do: "record"; readonly thing: string; readonly asked?: string }
   | { readonly do: "compare"; readonly field: string; readonly a: string; readonly b: string }
   | { readonly do: "doubts" }
-  | { readonly do: "save"; readonly facts: ReadonlyArray<Fact>; readonly replaces: ReadonlyArray<string> }
+  | { readonly do: "save"; readonly facts: ReadonlyArray<Fact>; readonly replaces: ReadonlyArray<string>; /** Where the conversation goes on once it is saved. */ readonly then?: { readonly flow: FlowId; readonly slots: Slots }; readonly remember?: readonly [string, string] }
+  | { readonly do: "worked"; readonly worked: Worked }
   | { readonly do: "group"; readonly query: Query; readonly by: string }
   | { readonly do: "search"; readonly text: string }
   | { readonly do: "file"; readonly src: Src; readonly tag: boolean }
@@ -174,6 +178,7 @@ export const next = (flow: FlowId, s: Slots, ctx: Context): Step => {
       const q: Query = withStanding({ find: s.by.find, want: s.want ?? "count", ...(s.of ? { of: s.of } : {}), where: all(...(s.rules ?? [])) }, ctx)
       return { say: [...(s.notes ?? []), `Here are the ${readable(plural(q.find))} by ${readable(s.by.by)}.`], action: { do: "group", query: q, by: s.by.by } }
     }
+    case "need": return needStep(s, ctx)
     case "rule": {
       const find = s.find?.find as string | undefined, rules: ReadonlyArray<Rule> = s.rules ?? []
       if (!find) return { ask: { slot: "find", say: s.when ? [`I couldn't tell which records "${s.when}" means, so please help me pick them.`] : ["A rule says something about every record that matches."], text: "Which records is the rule about?", options: mainTypes(v).map((t) => o(cap(readable(plural(t.name))), { find: t.name }, `${t.things.size}`)) } }
@@ -183,6 +188,56 @@ export const next = (flow: FlowId, s: Slots, ctx: Context): Step => {
       return "cannot" in r ? { say: [`I can't keep a rule that depends on "${r.cannot}" yet. Rules can use names, numbers over or under a figure, what something is, and what is missing.`], action: { do: "nothing" } } : { say: [], action: { do: "rule", text: r.text, type: find, then: s.then, ...(s.learn ? { learn: s.learn, rules } : {}) } }
     }
   }
+}
+
+/**
+ * An area no file states, worked out from ones they do. It asks for one missing thing at a time: the whole first,
+ * then which records are the parts, then the others. A file is shown with the question so the person can tag the answer.
+ */
+const needStep = (slots: Slots, ctx: Context): Step => {
+  const need = ctx.needs?.find((n) => n.name === slots.need), { v } = ctx
+  if (!need) return { say: ["I don't know how to work that out."], action: { do: "nothing" } }
+  let s = slots
+  for (const k of ["whole", "others"]) if (s[k]?.file) s = { ...s, file: s[k].file, [k]: undefined }
+  const key = (k: string) => `need:${need.name}:${k}`, docs = ctx.docs ?? [], kept = (k: string) => s[k] ?? ctx.memory[key(k)]
+  const pictures = [...docs].sort((a, b) => Number(b.kind === "image") - Number(a.kind === "image")), file = (s.file as string | undefined) ?? (pictures.filter((d) => d.kind === "image").length === 1 || docs.length === 1 ? pictures[0]?.id : undefined)
+  const show = (p: NeedPart, fact: string): Shown | undefined => file ? { doc: file, page: 0, words: [], tag: true, need: { name: p.name ?? readable(p.type).replace(/^./, (c) => c.toUpperCase()), kind: readable(p.type), fact } } : undefined
+  const elsewhere = pictures.filter((d) => d.id !== file).slice(0, 4).map((d) => o(`Show ${d.name}`, { file: d.id }))
+  const src = file ? [{ doc: file, page: 0, words: [] }] : []
+  /** A typed area: read it, ask once whether it was read right, then keep it as a fact of the file on show. */
+  const typed = (slot: "whole" | "others", p: NeedPart, thing: string): Step | null => {
+    const t = s[slot]; if (typeof t !== "string" || t === NONE || t === "done") return null
+    const a = areaIn(t)
+    if (!a) return { ask: { slot, text: `I couldn't read an area in "${t}". Please write a number and a unit, such as 4.2 acres or 20,328 sq yd.`, options: elsewhere, free: true, ...(show(p, "area") ? { file: show(p, "area")! } : {}) } }
+    const ok = `${slot}-ok`
+    if (!s[ok]) return { ask: { slot: ok, text: `Is ${p.label} ${fmt(a.n, a.u)}?`, options: [o("Yes", "yes"), o("No", "no")] } }
+    if (s[ok] === "no") return needStep({ ...s, [slot]: undefined, [ok]: undefined }, ctx)
+    const facts: Array<Fact> = [{ thing, property: "type", value: { k: "name", v: noun(p.type) }, src, by: "you" }, { ...factFrom(thing, "area", areaAce(a), src), thing }]
+    return { say: [], action: { do: "save", facts, replaces: [], then: { flow: "need", slots: { ...s, [slot]: slot === "others" ? "done" : undefined, [ok]: undefined } }, ...(slot === "others" ? { remember: [key("others"), "done"] as const } : {}) } }
+  }
+  const whole = areasOf(v, need.whole.type)?.items ?? [], choices = partChoices(v, need), has = (n: number, t: string) => `${n} ${readable(n === 1 ? t : plural(t))}`
+  if (!whole.length) {
+    const t = typed("whole", need.whole, need.whole.name ?? properName(need.whole.type)); if (t) return t
+    const lead = [`To work out the area of the ${need.what}, I need ${need.whole.label} and ${need.parts.label}.`, choices.length ? `I found areas in ${has(v.types.get(choices[0]!)!.things.size, choices[0]!)} in your files. I don't have ${need.whole.label}.` : `I don't have ${need.whole.label} yet.`]
+    if (!file && docs.length > 1) return { ask: { slot: "whole", say: lead, text: `Which file shows ${need.whole.label}? Or type it here, such as 4.2 acres.`, options: pictures.map((d) => o(d.name, { file: d.id })), free: true } }
+    const f = show(need.whole, "area")
+    return { ask: { slot: "whole", say: lead, text: f ? "Where does it say it? Draw a box around it, fill in the area, and save. Or type the area here, such as 4.2 acres." : "Please type it here, such as 4.2 acres.", options: elsewhere, free: true, ...(f ? { file: f } : {}) } }
+  }
+  const have = `I have ${need.whole.label}: ${whole.map((i) => fmt(i.n, i.u)).join(" and ")}.`
+  const type = kept("parts") as string | undefined
+  if (!type || !choices.includes(type)) {
+    if (!choices.length) return { say: [have, `But I found no records with an area for ${need.parts.label}. Tag them in a file first, then ask again.`], action: { do: "nothing" } }
+    return { ask: { slot: "parts", keep: key("parts"), say: [have], text: `Which records hold ${need.parts.label}?`, options: choices.map((t) => { const f = areasOf(v, t, need.parts.per)!; return o(cap(readable(plural(t))), t, `${f.items.length} ${f.items.length === 1 ? "area" : "areas"}`) }) } }
+  }
+  const parts = areasOf(v, type, need.parts.per)!
+  let others = need.others ? areasOf(v, need.others.type)?.items ?? [] : []
+  if (need.others && !kept("others")) {
+    const t = typed("others", need.others, `${need.others.name ?? properName(need.others.type)}-${others.length + 1}`); if (t) return t
+    const f = show(need.others, "area")
+    return { ask: { slot: "others", keep: key("others"), text: `Are there ${need.others.label} too? ${f ? "Tag each one in the file, or type their total area here." : "Type their total area here."} When that is done, or if there are none, press a button.`, options: [o(others.length ? `That is all (${others.length})` : "There are none", "done"), ...elsewhere], free: true, ...(f ? { file: f } : {}) } }
+  }
+  if (!need.others) others = []
+  return { say: [], action: { do: "worked", worked: workOut(need, whole, parts, others) } }
 }
 
 /** Fields that split the records into a readable number of groups. */
@@ -217,6 +272,7 @@ const heard = (typed: string, text: string, ctx: Context, question: boolean): He
   const low = text.trim().toLowerCase().replace(/[?.!]+$/, ""), { v } = ctx
   if (/^(help|menu|hi+|hey+|hello|hi there|good (?:morning|afternoon|evening)|start|options|what can you do.*)$/.test(low)) return { kind: "menu" }
   const pick = menu.find((m) => m.label.toLowerCase() === low || m.id === low); if (pick) return { kind: "flow", flow: pick.id, slots: {} }
+  const need = ctx.needs && needFor(text, ctx.needs, v); if (need) return { kind: "flow", flow: "need", slots: { need: need.name } }
   if (/^(gaps?|doubts?|questions?|(show|list|find|any)( me)?( the| all)? (gaps|doubts|questions)|what('s| is) (missing|unclear|uncertain))/.test(low)) return { kind: "flow", flow: "gaps", slots: {} }
   const show = /^(?:open|show|see|go to|view)(?: me)?(?: (?:my|the|all|your))* (facts?|records|files?|documents|table|suggestions?|history|past chats|chats)$/.exec(low)
   if (show) return { kind: "flow", flow: "open", slots: { panel: /^(fact|record)/.test(show[1]!) ? "facts" : /^(file|doc)/.test(show[1]!) ? "files" : show[1] === "table" ? "table" : /^sugg/.test(show[1]!) ? "suggested" : "history" } }
