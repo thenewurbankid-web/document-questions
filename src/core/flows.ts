@@ -36,7 +36,7 @@ export interface Context { readonly v: Vocab; readonly project: Project; readonl
 export interface Ask { readonly slot: string; readonly text: string; readonly options: ReadonlyArray<Option>; readonly free?: boolean; readonly say?: ReadonlyArray<string> }
 export type Action =
   | { readonly do: "query"; readonly query: Query }
-  | { readonly do: "record"; readonly thing: string }
+  | { readonly do: "record"; readonly thing: string; readonly asked?: string }
   | { readonly do: "compare"; readonly field: string; readonly a: string; readonly b: string }
   | { readonly do: "doubts" }
   | { readonly do: "save"; readonly facts: ReadonlyArray<Fact>; readonly replaces: ReadonlyArray<string> }
@@ -125,7 +125,7 @@ export const next = (flow: FlowId, s: Slots, ctx: Context): Step => {
     }
     case "lookup":
       if (!s.thing) return { ask: { slot: "thing", text: "Which record or name? Type part of it.", options: things(v) } }
-      return { say: [...(s.notes ?? []), `${s.notes?.length ? "Here is the rest of what" : "Here is everything"} I know about ${readable(s.thing)}.`], action: { do: "record", thing: s.thing } }
+      return { say: [...(s.notes ?? []), `${s.notes?.length ? "Here is the rest of what" : "Here is everything"} I know about ${readable(s.thing)}.`], action: { do: "record", thing: s.thing, ...(s.asked ? { asked: s.asked } : {}) } }
     case "compare": {
       if (!s.field) return { ask: { slot: "field", text: s.fields ? `Compare ${readable(s.a)} and ${readable(s.b)} as what?` : "What do you want to compare?", options: s.fields ?? [...mainTypes(v).map((t) => o(`Two ${readable(plural(t.name))}`, `type:${t.name}`)), ...mainTypes(v).flatMap((t) => [...t.props.values()].filter((p) => p.kind === "name" && p.values.size > 1).map((p) => o(`Two ${readable(plural(p.name))} in ${readable(plural(t.name))}`, `${t.name}:${p.name}`)))] } }
       const [t, p] = (s.field as string).split(":") as [string, string], opts = t === "type" ? [...(v.types.get(p)?.things ?? [])].map((x) => o(readable(x), x)) : [...(v.types.get(t)?.props.get(p)?.values ?? [])].sort((a, b) => b[1] - a[1]).map(([x, n]) => o(readable(x), x, `${n}`))
@@ -202,6 +202,8 @@ export type Heard =
   | { readonly kind: "keep"; readonly rules: ReadonlyArray<Rule> }
   | { readonly kind: "clarify"; readonly ask: string; readonly key: string; readonly options: ReadonlyArray<Option> }
   | { readonly kind: "none"; readonly why: string; readonly close: ReadonlyArray<Suggestion> }
+/** Talk about the conversation itself. */
+export const aside = (t: string): "why" | "asked" | "thanks" | "mind" | undefined => { const s = t.trim().toLowerCase().replace(/[?.!]+$/, ""); return /^(why|how come|are you sure|how (did|do) you (get|know|work|find|count).*|where (did|does) (that|this|it) come from)$/.test(s) ? "why" : /^(what did i (just )?(ask|say)|what (have|did) i asked?( before| so far)?|(what was )?my (last|previous|earlier) (question|message)s?)$/.test(s) ? "asked" : /^(thanks?|thank you|thx|ty|great|nice|cool|perfect)( (a lot|so much|you))?$/.test(s) ? "thanks" : /^(what do you (understand|know|remember)( so far)?|what are we talking about)$/.test(s) ? "mind" : undefined }
 /** Words that leave the choice to the tool, so they are not searched for. */
 export const anything = (t: string) => /^(any ?thing|any|every ?thing|all|all of (it|them)|some ?thing|what ?ever|not sure|no idea|idk|i (do not|don'?t) know|you (choose|pick|decide))$/i.test(t.trim().replace(/[.!?]+$/, ""))
 /** Reads typed text only as a way into one of the flows. */
@@ -230,13 +232,13 @@ const heard = (typed: string, text: string, ctx: Context, question: boolean): He
   const of1 = /^(?:what|who|when|where|whats|which)(?: is| are| was| were)? (?:the )?(.+?) (?:of|for|in) (.+)$/.exec(low), ofThing = of1 && thingOf(of1[2]!)
   if (of1 && ofThing) {
     const name = singular(of1[1]!.trim()).replace(/ /g, "-"), got = (v.byThing.get(ofThing.value as string) ?? []).filter((t) => t[1] === name || t[1].endsWith(`-${name}`))
-    if (got.length) return { kind: "flow", flow: "lookup", slots: { thing: ofThing.value, notes: [`The ${readable(got[0]![1])} of ${ofThing.label} is ${[...new Set(got.map((t) => shown(t[2])))].join(", ")}.`] } }
+    if (got.length) return { kind: "flow", flow: "lookup", slots: { thing: ofThing.value, asked: low.replace(of1[2]!, "{}"), notes: [`The ${readable(got[0]![1])} of ${ofThing.label} is ${[...new Set(got.map((t) => shown(t[2])))].join(", ")}.`] } }
   }
   if (/^(is|was|are|were|has|did) /.test(low)) { const ws = low.split(/\s+/).slice(1); for (let i = ws.length - 1; i > 0; i--) {
     const neg = ws[i] === "not", th = thingOf(ws.slice(0, i).join(" ")), w = ws.slice(neg ? i + 1 : i).filter((x) => !/^(an?|the|been)$/.test(x)).join("-"), own = th && (v.byThing.get(th.value as string) ?? []); if (!own || !w) continue
     if (![...v.types.values()].some((t) => t.name === w || t.qualities.has(w))) break
     const yes = own.some((t) => /^(type|quality)$/.test(t[1]) && t[2] === w)
-    return { kind: "flow", flow: "lookup", slots: { thing: th.value, notes: [yes ? `Yes, ${th.label} is ${v.types.has(w) ? "a " : ""}${readable(w)}.` : `No. Nothing I have says that ${th.label} is ${v.types.has(w) ? "a " : ""}${readable(w)}.`] } }
+    return { kind: "flow", flow: "lookup", slots: { thing: th.value, asked: `${low.split(" ")[0]} {} ${ws.slice(i).join(" ")}`, notes: [yes ? `Yes, ${th.label} is ${v.types.has(w) ? "a " : ""}${readable(w)}.` : `No. Nothing I have says that ${th.label} is ${v.types.has(w) ? "a " : ""}${readable(w)}.`] } }
   } }
   if (!question) {
     const said = ruleSaid(text), firm = said && /^(if|when|whenever|every|any|all|each|(add |make |new |save )?(a |the |this )?rule)\b|\b(means?|counts? as|considered|treated as)\b/i.test(text.trim())

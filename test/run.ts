@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { engine } from "./engine.mjs"
 import { anything, hear, next, type Context } from "../src/core/flows.ts"
+import { aboutOne, type Before, follow, leans, whole } from "../src/core/follow.ts"
 import { build, noEdits } from "../src/core/project.ts"
 import { factAce } from "../src/core/ace.ts"
 import { countAlong, fitSizes, sizesIn } from "../src/core/numbers.ts"
@@ -14,7 +15,7 @@ import { columnsOf } from "../src/core/mapping.ts"
 import { columnNames } from "../src/core/rewrite.ts"
 import { plain } from "../src/core/english.ts"
 import { conditions } from "../src/core/ruling.ts"
-import { articles, known, webAsk } from "../src/core/outside.ts"
+import { articles, inArticle, known, webAsk } from "../src/core/outside.ts"
 import { cited, otherWords, passages, searcher, together } from "../src/core/sources.ts"
 import type { Doc, Word } from "../src/core/types.ts"
 
@@ -85,4 +86,22 @@ assert.deepEqual([known("UNKNOWN"), known("It is a band. It was fou")], [null, "
 assert.deepEqual(articles({ query: { pages: [{ index: 2, title: "B", fullurl: "https://en.wikipedia.org/wiki/B", extract: "b" }, { index: 1, title: "A", fullurl: "https://en.wikipedia.org/wiki/A", extract: "a" }, { index: 3, title: "C", fullurl: "javascript:x" }] } }).map((a) => a.title), ["A", "B"])
 assert.ok(anything("Anything") && anything("idk") && !anything("anything about rent"))
 assert.deepEqual(columnNames("row = order\n1 = order number\n2 = customer", 2), { type: "order", names: ["order number", "customer"] })
-console.log(`${checks.length + typed.length} questions, ${rules.length} rules and ${project.sentences.length} sentences are right`)
+// A conversation: each message may lean on the answer before it.
+const talks: ReadonlyArray<ReadonlyArray<readonly [string, string]>> = [
+  [["how many orders did asha traders make", "3 orders"], ["how many of those are copper wire", "1 order"], ["who bought them", "1 customer"], ["what is its price", "Order-1003"], ["what about order 1002", "Order-1002"], ["is it delivered", "Order-1002"]],
+  [["orders that are not delivered", "2 orders"], ["total price?", "₹8,400"], ["what about delivered", "₹5,640"], ["hw mny of thm are copper wire", "1 order"]],
+  [["largest quantity", "100"], ["who bought it", "1 customer"], ["how many orders did they make", "1 order"]],
+  [["list orders", "5 orders"], ["what about asha traders", "3 orders"], ["in april", "2 orders"], ["open the second one", "Order-1005"], ["the first one", "Order-1003"]],
+  [["orders from asha traders", "3 orders"], ["total price of orders", "₹14,040"], ["list customers", "3 customers"]],
+  [["who bought order 1002", "1 customer"], ["what is the weather", "none"]]
+]
+for (const talk of talks) { let b: Before | undefined; for (const [q, want] of talk) {
+  const h0 = (b && follow(q, ctx, b)?.heard) ?? hear(q, ctx), h = h0.kind === "none" ? aboutOne(q, ctx)?.heard ?? h0 : h0, s = h.kind === "flow" ? next(h.flow, h.slots, ctx) : undefined, a = s && "action" in s ? s.action : undefined; let got: string = h.kind
+  if (a?.do === "query") { const r = await Effect.runPromise(run(a.query, v, (t) => Effect.sync(() => k("ask", t)))), things = r.things.map((t) => t.name), listed = things.length > 1 ? things : b?.listed; got = r.headline; b = { query: a.query, things, records: r.records, ...("top" in r && r.top ? { top: r.top } : {}), ...(listed ? { listed } : {}) } }
+  if (a?.do === "record") { got = a.thing; b = { things: [a.thing], ...(a.asked ? { asked: a.asked } : {}), ...(b?.listed ? { listed: b.listed } : {}) } }
+  assert.equal(got, want, `${talk[0]![0]} > ${q}`)
+} }
+assert.deepEqual(["and who pays for water", "when does it end", "how many orders"].map(leans), [true, true, false])
+assert.equal(whole("who pays for the water of the shop", [["how long is the shop lease", "Three years."]], "and who pays for the water"), "who pays for the water of the shop"); assert.equal(whole("what did Ravi Kumar pay", [["how long is the lease", "Three years."]], "and what did he pay"), null)
+assert.match(inArticle(["rza"], { title: "Wu-Tang Clan", url: "", text: "It is a group. Its members include RZA and GZA." })!, /RZA/); assert.equal(inArticle(["tan"], { title: "Wu-Tang Clan", url: "", text: "" }), null)
+console.log(`${checks.length + typed.length} questions, ${talks.length} conversations, ${rules.length} rules and ${project.sentences.length} sentences are right`)

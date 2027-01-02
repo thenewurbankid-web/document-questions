@@ -15,10 +15,10 @@ import { SuggestionCard } from "./Suggested.tsx"
 export const Names = () => { const { ctx: { v } } = useDesk(); const props = useMemo(() => [...new Set([...v.types.values()].flatMap((t) => [...t.props.keys()]))], [v]), things = useMemo(() => [...v.byThing.keys()].slice(0, 1500), [v]); return <><datalist id="props">{props.map((p) => <option key={p} value={readable(p)} />)}</datalist><datalist id="things">{things.map((t) => <option key={t} value={readable(t)} />)}</datalist><datalist id="types">{[...v.types.keys()].map((p) => <option key={p} value={readable(p)} />)}</datalist></> }
 
 /** Where a file is shown: on its own page, or inside the chat. */
-export type At = Src & { readonly tag?: boolean }
+export type At = Src & { readonly tag?: boolean; /** What the chat asked to have marked. */ readonly want?: { readonly kind: string; readonly prop: string } }
 const Place = createContext<{ readonly at: At; readonly go: (page: number) => void } | undefined>(undefined)
 export const useAt = () => { const { open } = useDesk(), p = useContext(Place); return { at: p?.at ?? open, inline: !!p, go: p?.go } }
-export const InlineFile = ({ src }: { src: At }) => { const [at, setAt] = useState(src); return <Place.Provider value={{ at, go: (page) => setAt({ doc: at.doc, page, words: [], ...(at.tag ? { tag: true } : {}) }) }}><div className="inline"><FileView /></div></Place.Provider> }
+export const InlineFile = ({ src }: { src: At }) => { const [at, setAt] = useState(src); return <Place.Provider value={{ at, go: (page) => setAt({ doc: at.doc, page, words: [], ...(at.tag ? { tag: true } : {}), ...(at.want ? { want: at.want } : {}) }) }}><div className="inline"><FileView /></div></Place.Provider> }
 
 export const Back = () => { const { back } = useDesk(), { inline } = useAt(); return inline ? null : <button onClick={() => desk.show(back)}>‹ Back</button> }
 export const FileView = () => {

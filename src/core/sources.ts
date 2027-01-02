@@ -33,7 +33,7 @@ export const passages = (docs: ReadonlyArray<Doc>, project: Project): ReadonlyAr
   return out.map((p, id) => ({ ...p, id }))
 }
 const term = (t: string) => { const w = singular(t.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")); return w || null }
-export const wordsIn = (t: string) => [...new Set(t.split(/[^\p{L}\p{N}]+/u).filter((w) => w && !everyday.has(w.toLowerCase()) && !/^(a|an|of|in|on|at|by|to|or|be|it|i|we|me|my|do|did|any|there|can|could|would|about|written|say|says|said|tell)$/i.test(w)))]
+export const wordsIn = (t: string) => [...new Set(t.split(/[^\p{L}\p{N}]+/u).filter((w) => w && !everyday.has(w.toLowerCase()) && !/^(a|an|of|in|on|at|by|to|or|be|it|i|we|me|my|do|did|any|there|can|could|would|about|ones?|written|say|says|said|tell)$/i.test(w)))]
 /** The same text in several files is one passage with several places. */
 const once = (hits: ReadonlyArray<Passage>): ReadonlyArray<Passage> => {
   const same = new Map<string, Array<Passage>>(); for (const h of hits) { const k = h.text.replace(/\s+/g, " ").toLowerCase(); same.set(k, [...(same.get(k) ?? []), h]) }

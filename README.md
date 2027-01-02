@@ -43,6 +43,12 @@ They need a browser with WebGPU (recent Chrome on a computer or a newer Android 
 
 Sizes need no model: type the sizes written on the picture, such as "30 x 40, 40 x 40", and each outline gets the nearest one.
 
+## Conversations
+
+Messages can go on from the last answer: "how many of those are delivered", "who bought them", "what about Ravi", "only in April", "open the second one", "what is its price". The reply always says how it was read, and "I meant a new question" asks it on its own. On the Chat page, "What I understand" shows what is being asked, what "those" means, which filters count and what is unclear. Changing a line there asks the question again. All of it is worked out from the chat itself, so it still works after reopening an old one.
+
+When a figure is missing, the chat asks where to find it, opens that picture or page in the conversation, and goes back to the question once you have marked it.
+
 ## Questions your files don't answer
 
 The chat first says that the files don't mention it. You can then ask elsewhere, and the answer is marked as not from your files. With the model on, "Ask the AI anyway" answers from the model's own memory, which is often wrong about names. "Search Wikipedia" shows the words it will send and sends only those, when you press it or ask for it ("search wikipedia for ..."). Neither kind of answer is saved as a fact.

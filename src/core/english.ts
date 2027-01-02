@@ -56,6 +56,7 @@ export const say = (r: Rule | Group): string => {
   if (isGroup(r)) { const s = r.rules.map(say).filter(Boolean).join(r.combinator === "or" ? " or " : " and "); return s && r.not ? `but not (${s})` : r.rules.length > 1 && r.combinator === "or" ? `(${s})` : s }
   const f = readable(r.field), v = Array.isArray(r.value) ? "" : bare(r.value)
   if (r.operator !== "has" && r.operator !== "lacks" && (r.value === "" || r.value === undefined || r.value === null || r.operator === "~")) return ""
+  if (r.field === "itself") { const xs = r.value as ReadonlyArray<string>; return xs.length === 1 ? `for ${readable(xs[0]!)}` : "from my last answer" }
   if (r.field === "quality") return r.operator === "=" ? `that are ${text(String(r.value))}` : `that are not ${text(String(r.value))}`
   switch (r.operator) {
     case "has": return `with ${an(f)}`
