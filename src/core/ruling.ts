@@ -35,13 +35,13 @@ export const ruleAce = (type: string, rules: ReadonlyArray<Rule>, then: string, 
 
 /** Ways to say which records, made only of what the files hold. The model picks from these; it cannot write its own. */
 export const conditions = (text: string, v: Vocab): ReadonlyArray<string> => [...choices(text, v).keys()]
-/** The same lines, each with the filter it stands for. */
+/** The same lines, each with the filter it stands for. Inside a conversation, names the message doesn't mention are left out, because the model tends to pick one of them. */
 export const choices = (text: string, v: Vocab, only?: string): ReadonlyMap<string, Rule> => {
   const said = text.toLowerCase().replace(/(\d),(?=\d)/g, "$1").split(/[^\p{L}\p{N}.]+/u), numbers = [...new Set([...said.filter((w) => /^\d+(\.\d+)?$/.test(w)), ...sizes(text.toLowerCase(), v).sizes.map((s) => String(s.n))])].slice(0, 2)
   return new Map(mainTypes(v).filter((t) => !only || t.name === only).slice(0, 5).flatMap((t) => {
     const many = readable(plural(t.name)).toLowerCase(), put = (r: Rule) => [`${many} ${say(r)}`, r] as const
     return [...[...t.qualities.keys()].slice(0, 8).flatMap((q) => [put({ field: "quality", operator: "=", value: q }), ...(q.startsWith("not-") ? [] : [put({ field: "quality", operator: "!=", value: q })])]), ...[...t.props.values()].slice(0, 16).flatMap((p) => {
-      const names = p.kind === "name" ? [...p.values.keys()].filter((x) => p.values.size <= 6 || x.toLowerCase().split("-").some((w) => said.includes(w))).slice(0, 6) : []
+      const names = p.kind === "name" ? [...p.values.keys()].filter((x) => !only && p.values.size <= 6 || x.toLowerCase().split("-").some((w) => said.includes(w))).slice(0, 6) : []
       return [...names.map((x) => put({ field: p.name, operator: "=", value: x })), ...(p.things < t.things.size ? [put({ field: p.name, operator: "has", value: "" }), put({ field: p.name, operator: "lacks", value: "" })] : []), ...(p.kind === "num" ? numbers.flatMap((n) => [put({ field: p.name, operator: ">", value: n }), put({ field: p.name, operator: "<", value: n }), put({ field: p.name, operator: "=", value: n })]) : [])]
     })]
   }).slice(0, 90))
