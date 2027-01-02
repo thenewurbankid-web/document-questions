@@ -15,22 +15,22 @@ import { SuggestionCard } from "./Suggested.tsx"
 export const Names = () => { const { ctx: { v } } = useDesk(); const props = useMemo(() => [...new Set([...v.types.values()].flatMap((t) => [...t.props.keys()]))], [v]), things = useMemo(() => [...v.byThing.keys()].slice(0, 1500), [v]); return <><datalist id="props">{props.map((p) => <option key={p} value={readable(p)} />)}</datalist><datalist id="things">{things.map((t) => <option key={t} value={readable(t)} />)}</datalist><datalist id="types">{[...v.types.keys()].map((p) => <option key={p} value={readable(p)} />)}</datalist></> }
 
 /** Where a file is shown: on its own page, or inside the chat. */
-export type At = Src & { readonly tag?: boolean }
+export type At = Src & { readonly tag?: boolean; /** What a new tag is filled in with, when the chat asked for something. */ readonly need?: { readonly name: string; readonly kind: string; readonly fact: string } }
 const Place = createContext<{ readonly at: At; readonly go: (page: number) => void } | undefined>(undefined)
 export const useAt = () => { const { open } = useDesk(), p = useContext(Place); return { at: p?.at ?? open, inline: !!p, go: p?.go } }
-export const InlineFile = ({ src }: { src: At }) => { const [at, setAt] = useState(src); return <Place.Provider value={{ at, go: (page) => setAt({ doc: at.doc, page, words: [], ...(at.tag ? { tag: true } : {}) }) }}><div className="inline"><FileView /></div></Place.Provider> }
+export const InlineFile = ({ src }: { src: At }) => { const [at, setAt] = useState(src); return <Place.Provider value={{ at, go: (page) => setAt({ doc: at.doc, page, words: [], ...(at.tag ? { tag: true } : {}), ...(at.need ? { need: at.need } : {}) }) }}><div className="inline"><FileView /></div></Place.Provider> }
 
 export const Back = () => { const { back } = useDesk(), { inline } = useAt(); return inline ? null : <button onClick={() => desk.show(back)}>‹ Back</button> }
 export const FileView = () => {
   const { docs, project } = useDesk(), { at: open, go } = useAt(), doc = docs.find((d) => d.id === open?.doc)
   if (!doc) return <p className="empty">Pick a file under Files.</p>
   if (doc.kind === "image") return <Picture key={doc.id} doc={doc} />
-  return <Reader key={doc.id + open!.page} doc={doc} pageNo={Math.min(open!.page, doc.pages.length - 1)} hot={open!.words} shape={open!.shape} tagging={!!open!.tag} go={go ?? ((n) => desk.openDoc(doc.id, n))} sentences={project.sentences} />
+  return <Reader key={doc.id + open!.page} doc={doc} pageNo={Math.min(open!.page, doc.pages.length - 1)} hot={open!.words} shape={open!.shape} tagging={!!open!.tag} need={open!.need} go={go ?? ((n) => desk.openDoc(doc.id, n))} sentences={project.sentences} />
 }
 const none: Drawing = { marks: [] }
 const boxPoints = (x0: number, y0: number, x1: number, y1: number): Mark["points"] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 const bounds = (p: Mark["points"]) => { const a = p.map((q) => q[0]), b = p.map((q) => q[1]), x = Math.min(...a), y = Math.min(...b); return { x, y, w: Math.max(...a) - x, h: Math.max(...b) - y } }
-const Reader = ({ doc, pageNo, hot, shape, sentences, tagging, go }: { tagging: boolean; go: (page: number) => void; shape: string | undefined; doc: Doc; pageNo: number; hot: ReadonlyArray<number>; sentences: ReadonlyArray<Sentence> }) => {
+const Reader = ({ doc, pageNo, hot, shape, sentences, tagging, need, go }: { tagging: boolean; need: At["need"]; go: (page: number) => void; shape: string | undefined; doc: Doc; pageNo: number; hot: ReadonlyArray<number>; sentences: ReadonlyArray<Sentence> }) => {
   const { project, suggested, edits } = useDesk(), drawing = edits.drawings[doc.id] ?? none, [tag, setTag] = useState<Mark | undefined>(drawing.marks.find((m) => m.id === shape)), [mode, setMode] = useState<"menu" | "read" | "tag" | "columns">(tagging ? "tag" : "menu"), [msg, setMsg] = useState(""), [found, setFound] = useState(0), page = doc.pages[pageNo]!, cover = project.cover.get(doc.id), [sel, setSel] = useState<ReadonlySet<number>>(new Set(hot)), body = useRef<HTMLDivElement>(null), start = useRef<[number, number]>(undefined), [zoom, setZoom] = useState(hot.length && matchMedia("(max-width: 900px)").matches ? 1.9 : 1), [drag, setDrag] = useState<[number, number, number, number]>()
   useEffect(() => { const m = drawing.marks.find((x) => x.id === shape); if (m) setTag(m) }, [shape])
   const save = (marks: ReadonlyArray<Mark>) => void desk.draw(doc.id, { ...drawing, marks }), blankTag = (points: Mark["points"], words: ReadonlyArray<number>): Mark => ({ id: crypto.randomUUID(), points, name: "", kind: "", facts: [], page: pageNo, words: [...words].sort((a, b) => a - b) })
@@ -65,7 +65,7 @@ const Reader = ({ doc, pageNo, hot, shape, sentences, tagging, go }: { tagging: 
     </div><div className="side">
       {(mode !== "menu" || tag) && <div className="row"><button onClick={() => to("menu")}>‹ Other actions</button></div>}{msg && <p className="note" role="status">{msg}</p>}
       {found > 0 && <p className="note" role="status">{found} suggestion{found > 1 ? "s" : ""} to check. Nothing counts until you accept it. <button className="link" onClick={() => desk.show("suggested")}>Check them now</button></p>}
-      {tag ? <TagForm key={tag.id} mark={tag} {...(fixed && tag.points.length ? { picture: () => part(bounds(tag.points), 1024) } : {})} onSave={(x) => { save([...drawing.marks.filter((m) => m.id !== tag.id), { ...tag, ...x }]); setTag(undefined); setSel(new Set()); setMsg(`${x.name} is saved to your facts.`) }} onDelete={() => { save(drawing.marks.filter((m) => m.id !== tag.id)); setTag(undefined) }}>{tag.words && tag.words.length > 0 && <p className="quote">{tag.words.map((i) => page.words[i]?.t ?? "").join(" ").slice(0, 300)}</p>}</TagForm>
+      {tag ? <TagForm key={tag.id} mark={tag} {...(need ? { kind: need.kind, name: need.name, fact: need.fact } : {})} {...(fixed && tag.points.length ? { picture: () => part(bounds(tag.points), 1024) } : {})} onSave={(x) => { save([...drawing.marks.filter((m) => m.id !== tag.id), { ...tag, ...x }]); setTag(undefined); setSel(new Set()); setMsg(`${x.name} is saved to your facts.`) }} onDelete={() => { save(drawing.marks.filter((m) => m.id !== tag.id)); setTag(undefined) }}>{tag.words && tag.words.length > 0 && <p className="quote">{tag.words.map((i) => page.words[i]?.t ?? "").join(" ").slice(0, 300)}</p>}</TagForm>
         : mode === "read" ? <WithAI label="Read this page" run={whole} />
         : mode === "columns" ? <ColumnForm doc={doc} />
         : mode === "tag" && !sel.size ? <p>{fixed ? "Drag a box around any part of the page, or click a tag to change it." : "Select the words you want to tag."}</p>

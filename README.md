@@ -43,6 +43,14 @@ They need a browser with WebGPU (recent Chrome on a computer or a newer Android 
 
 Sizes need no model: type the sizes written on the picture, such as "30 x 40, 40 x 40", and each outline gets the nearest one.
 
+## Areas no file states
+
+Some answers are worked out from other areas, such as "calculate area for roads": roads are what is left of the land once the plots and the parks are taken out. A *need* (`public/needs/*.json`) describes one such sum as data: the whole, the parts and the others, and the record types that hold them.
+
+The chat asks for one missing thing at a time. When it doesn't have the whole, it shows the picture in the chat, open for tagging, with the tag's name and "area" already filled in. You draw a box around where the total is written and type what it says, or type the area in the chat ("4.2 acres") and say yes. Either way it is kept as a fact of that file, so it is asked only once. It then asks which records hold the plot areas, and whether there are parks or open spaces. Those answers are kept too.
+
+The sum is done in code, in the unit most parts use, with acres, square yards, square feet, cents, guntas, hectares and square metres converted. A plot that appears in several deeds is counted once. Deeds that name no plot are counted on their own, and the answer says so. Each line of the answer links to the facts behind it. No model reads or guesses a number.
+
 ## Questions your files don't answer
 
 The chat first says that the files don't mention it. You can then ask elsewhere, and the answer is marked as not from your files. With the model on, "Ask the AI anyway" answers from the model's own memory, which is often wrong about names. "Search Wikipedia" shows the words it will send and sends only those, when you press it or ask for it ("search wikipedia for ..."). Neither kind of answer is saved as a fact.

@@ -16,7 +16,10 @@ import { plain } from "../src/core/english.ts"
 import { conditions } from "../src/core/ruling.ts"
 import { articles, known, webAsk } from "../src/core/outside.ts"
 import { cited, otherWords, passages, searcher, together } from "../src/core/sources.ts"
-import type { Doc, Word } from "../src/core/types.ts"
+import type { Doc, Fact, Word } from "../src/core/types.ts"
+import { Schema } from "effect"
+import { readFileSync } from "node:fs"
+import { areaIn, Need } from "../src/core/needs.ts"
 
 const rows = `Order No,Customer,Item,Quantity,Price (INR),Order Date,Delivered
 1001,Asha Traders,Steel Bolts,40,1200,12-03-2025,yes
@@ -85,4 +88,38 @@ assert.deepEqual([known("UNKNOWN"), known("It is a band. It was fou")], [null, "
 assert.deepEqual(articles({ query: { pages: [{ index: 2, title: "B", fullurl: "https://en.wikipedia.org/wiki/B", extract: "b" }, { index: 1, title: "A", fullurl: "https://en.wikipedia.org/wiki/A", extract: "a" }, { index: 3, title: "C", fullurl: "javascript:x" }] } }).map((a) => a.title), ["A", "B"])
 assert.ok(anything("Anything") && anything("idk") && !anything("anything about rent"))
 assert.deepEqual(columnNames("row = order\n1 = order number\n2 = customer", 2), { type: "order", names: ["order number", "customer"] })
+// Roads: nothing states their area, so the chat asks for what is missing and works it out from facts.
+{
+  const need = Schema.decodeUnknownSync(Need)(JSON.parse(readFileSync(new URL("../public/needs/road-area.json", import.meta.url), "utf8")))
+  // Invented: four deeds for three plots (plot 1 sold twice), one deed without a plot number, and a layout picture.
+  const deeds: Doc = { id: "d", name: "deeds.ace.txt", kind: "ace", how: "", pages: [], ace: ["Deed-1 is a sale-deed.", "The area of Deed-1 is 200 sqyd.", "Plot-1 is a plot of Deed-1.", "Deed-2 is a sale-deed.", "The area of Deed-2 is 300 sqyd.", "Plot-2 is a plot of Deed-2.", "Deed-3 is a sale-deed.", "The area of Deed-3 is 200 sqyd.", "Plot-1 is a plot of Deed-3.", "Deed-4 is a sale-deed.", "The area of Deed-4 is 150 sqyd."] }
+  const layout: Doc = { id: "pic", name: "layout.jpg", kind: "image", how: "", pages: [{ w: 100, h: 100, layout: "fixed", words: [], tables: [] }] }
+  const land: Array<Fact> = []
+  const world = (memory: Record<string, string>) => {
+    const p = build([deeds, layout], [], { ...noEdits, added: land.map((f) => ({ text: factAce(f), src: f.src, fact: f })) })
+    k("clear"); k("words", p.dictionary); const bad = k("add", p.sentences.map((x) => [x.id, x.text])).filter((r: any) => r.status !== "ok"); assert.deepEqual(bad, [], "the sentences are valid ACE"); k("close")
+    const w = vocab(k("triples")); return { v: w, project: p, memory, standing: [], suggest: suggestions(w), docs: [deeds, layout], needs: [need] } as Context
+  }
+  let c = world({}), h = hear("calculate area for roads", c)
+  assert.ok(h.kind === "flow" && h.flow === "need", "roads need working out")
+  let slots = (h as any).slots, st = next("need", slots, c)
+  assert.ok("ask" in st && st.ask.slot === "whole" && st.ask.file?.doc === "pic" && st.ask.file.need.kind === "land", "asks for the total and shows the picture to tag")
+  assert.deepEqual([areaIn("4.2 acres"), areaIn("20,328 sq yds"), areaIn("4200")], [{ n: 4.2, u: "acre" }, { n: 20328, u: "sqyd" }, null])
+  st = next("need", { ...slots, whole: "1 acre" }, c); assert.ok("ask" in st && st.ask.text === "Is the total area of the land 1 acre?", "checks a typed area")
+  st = next("need", { ...slots, whole: "1 acre", "whole-ok": "yes" }, c)
+  assert.ok("action" in st && st.action.do === "save" && st.action.then, "keeps the typed area as a fact of the picture"); const saved = st.action.facts
+  assert.ok(saved.every((f) => f.src[0]?.doc === "pic"))
+  land.push(...saved); c = world({}); slots = st.action.then!.slots
+  st = next("need", slots, c); assert.ok("ask" in st && st.ask.slot === "parts" && st.ask.options[0]!.value === "sale-deed", "asks which records are the plots")
+  st = next("need", { ...slots, parts: "sale-deed" }, c); assert.ok("ask" in st && st.ask.slot === "others" && st.ask.keep, "asks about parks once")
+  c = world({ "need:road area:parts": "sale-deed", "need:road area:others": "done" })
+  st = next("need", slots, c); assert.ok("action" in st && st.action.do === "worked")
+  const w = st.action.worked
+  // 1 acre = 4,840 sq yd. Plots: 200 + 300 once each, and the deed without a plot 150. Roads: 4,840 - 650 = 4,190.
+  assert.equal(w.title, "Roads: about 4,190 sq yd")
+  assert.deepEqual(w.lines.map((l) => l.figure), ["1 acre = 4,840 sq yd", "− 650 sq yd", "none"])
+  assert.ok(w.notes.some((n) => /counted each once/.test(n)) && w.notes.some((n) => /names no plot/.test(n)), w.notes.join(" "))
+  assert.ok(w.lines[0]!.proof.length > 0 && w.lines[1]!.proof.length >= 4, "every number links to its facts")
+  assert.equal(hear("calculate area for roads", world({})).kind === "flow" && (hear("total estimated area of roads", ctx) as any).flow !== "need", true, "roads that are records are counted as before")
+}
 console.log(`${checks.length + typed.length} questions, ${rules.length} rules and ${project.sentences.length} sentences are right`)

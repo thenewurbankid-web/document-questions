@@ -1,0 +1,8 @@
+{
+ "name": "road area",
+ "say": ["road", "roads", "street", "streets", "lane", "lanes"],
+ "what": "roads",
+ "whole": { "type": "land", "label": "the total area of the land", "name": "Land" },
+ "parts": { "type": "plot", "label": "the plot areas", "like": ["plot", "sale-deed"], "per": "plot" },
+ "others": { "type": "open-space", "label": "parks or open spaces", "name": "Open-Space" }
+}

@@ -14,6 +14,7 @@ import type { Turn } from "./core/rewrite.ts"
 import { flow, grid } from "./core/text.ts"
 import type { Shape } from "./core/shapes.ts"
 import { type Doc, Guide, type Page, type Triple, type Word } from "./core/types.ts"
+import { Need } from "./core/needs.ts"
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker
 export class ReadError extends Schema.TaggedError<ReadError>()("ReadError", { file: Schema.String, message: Schema.String }) {}
@@ -66,6 +67,8 @@ type Say = (s: string) => void
 export class Files extends Context.Service<Files, {
   readonly read: (files: ReadonlyArray<File>, say: Say, done: (d: { readonly doc: Doc; readonly blob: Blob }) => Effect.Effect<void>) => Effect.Effect<Read>
   readonly guides: Effect.Effect<ReadonlyArray<Guide>, ReadError>
+  /** How to work out areas no file states. A site without any gives none. */
+  readonly needs: Effect.Effect<ReadonlyArray<Need>>
   readonly shapes: (img: ImageData) => Effect.Effect<ReadonlyArray<Shape>, EngineError>
   readonly labels: (img: CanvasImageSource, areas: ReadonlyArray<{ readonly x: number; readonly y: number; readonly w: number; readonly h: number }>, say: Say) => Effect.Effect<ReadonlyArray<string>, EngineError>
 }>()("app/Files") {
@@ -130,6 +133,7 @@ export class Files extends Context.Service<Files, {
         return { docs, guides, errors }
       }),
       guides: Effect.tryPromise({ try: async () => Promise.all(((await (await fetch(site("guides/index.json"))).json()) as Array<string>).map(async (f: string) => decode(await (await fetch(site("guides/" + f))).json()))), catch: (e) => new ReadError({ file: "guides", message: text(e) }) }),
+      needs: Effect.tryPromise(async () => Promise.all(((await (await fetch(site("needs/index.json"))).json()) as Array<string>).map(async (f: string) => Schema.decodeUnknownSync(Need)(await (await fetch(site("needs/" + f))).json())))).pipe(Effect.orElseSucceed(() => [])),
       shapes: (img) => cv<Array<Shape>>("shapes", { data: img.data, width: img.width, height: img.height }),
       labels: (img, areas, say) => Effect.tryPromise({ try: async () => {
         const w = await reader(); await w.setParameters({ tessedit_pageseg_mode: "7" as any })

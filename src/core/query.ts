@@ -99,7 +99,7 @@ export const plan = (q: Query, v: Vocab): Array<string> => {
   if (["sum", "average", "min", "max"].includes(q.want)) steps.push(`${{ sum: "add up", average: "average", min: "compare", max: "compare" }[q.want as "sum"]} the ${readable(q.of!)} of each`)
   return steps
 }
-export const fmt = (n: number, u = "") => u === "INR" ? `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : `${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}${u ? " " + ({ sqyd: "sq yd", sqft: "sq ft", acre: "acres", percent: "%" }[u] ?? u) : ""}`
+export const fmt = (n: number, u = "") => u === "INR" ? `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : `${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}${u ? " " + ({ sqyd: "sq yd", sqft: "sq ft", acre: n === 1 ? "acre" : "acres", percent: "%" }[u] ?? u) : ""}`
 
 export const run = Effect.fn("query.run")(function* <E>(q: Query, v: Vocab, ask: Ask<E>) {
   const base = q.via ?? q.find, t = v.types.get(base), ace: Array<string> = [], steps: Array<string> = [], proof = new Set<number>()

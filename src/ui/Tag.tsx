@@ -33,8 +33,8 @@ export const WithAI = ({ label, run, busy, children }: { label: string; run: (m:
 
 type Pair = readonly [string, string]
 /** Names one region and holds its facts. Everything here ends up in the knowledge base. */
-export const TagForm = ({ mark, kind = "", picture, onSave, onDelete, children }: { mark: Mark; kind?: string; picture?: () => ImageData | null; onSave: (m: Pick<Mark, "name" | "kind" | "facts">) => void; onDelete: () => void; children?: ReactNode }) => {
-  const [name, setName] = useState(mark.name), [what, setWhat] = useState(mark.kind || kind), [facts, setFacts] = useState<ReadonlyArray<Pair>>([...mark.facts, ["", ""]]), [msg, setMsg] = useState("")
+export const TagForm = ({ mark, kind = "", name: named = "", fact = "", picture, onSave, onDelete, children }: { mark: Mark; kind?: string; /** Filled in when the chat asked for this tag. */ name?: string; fact?: string; picture?: () => ImageData | null; onSave: (m: Pick<Mark, "name" | "kind" | "facts">) => void; onDelete: () => void; children?: ReactNode }) => {
+  const [name, setName] = useState(mark.name || named), [what, setWhat] = useState(mark.kind || kind), [facts, setFacts] = useState<ReadonlyArray<Pair>>([...mark.facts, [mark.facts.length ? "" : fact, ""]]), [msg, setMsg] = useState("")
   // In the chat the form can open below the picture, out of sight.
   const form = useRef<HTMLFormElement>(null); useEffect(() => { form.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }) }, [])
   const put = (i: number, p: Pair) => setFacts((f) => { const n = f.map((x, j) => j === i ? p : x); return n.at(-1)!.some(Boolean) ? [...n, ["", ""]] : n })

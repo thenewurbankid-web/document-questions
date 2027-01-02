@@ -9,6 +9,8 @@ import { type Prose, readProse, type Suggestion } from "./core/prose.ts"
 import { fromRewrite, sentenceTurns } from "./core/rewrite.ts"
 import { suggestions } from "./core/suggest.ts"
 import type { Doc, Drawing, Fact, Guide, Sentence, Src } from "./core/types.ts"
+import type { Need } from "./core/needs.ts"
+import type { Shown } from "./core/flows.ts"
 import { Files, Kb, noPast, type Past, type PastSearch, runtime, Store, Words } from "./services.ts"
 import { type Passage, passages, searcher } from "./core/sources.ts"
 
@@ -16,15 +18,15 @@ export type View = "ask" | "files" | "search" | "file" | "facts" | "table" | "su
 export interface Answered extends Omit<Answer, "proof"> { readonly sources: ReadonlyArray<Sentence> }
 export interface Side { readonly title: string; readonly head: ReadonlyArray<string>; readonly rows: ReadonlyArray<ReadonlyArray<string>>; readonly sources: ReadonlyArray<Sentence> }
 export interface State {
-  readonly docs: ReadonlyArray<Doc>; readonly guides: ReadonlyArray<Guide>; readonly own: ReadonlyArray<Guide>; readonly edits: Edits
+  readonly docs: ReadonlyArray<Doc>; readonly guides: ReadonlyArray<Guide>; readonly needs: ReadonlyArray<Need>; readonly own: ReadonlyArray<Guide>; readonly edits: Edits
   readonly memory: Record<string, string>; readonly standing: ReadonlyArray<Rule>
   readonly suggested: ReadonlyArray<Suggestion>; /** Long sentences that gave no facts yet. */ readonly skipped: ReadonlyArray<Suggestion>; readonly project: Project; readonly ctx: Context; readonly rejected: ReadonlyMap<number, string>
   readonly busy: string; readonly errors: ReadonlyArray<string>
-  readonly view: View; readonly back: View; readonly open?: { readonly doc: string; readonly page: number; readonly words: ReadonlyArray<number>; readonly shape?: string; /** Start by tagging. */ readonly tag?: boolean }
+  readonly view: View; readonly back: View; readonly open?: { readonly doc: string; readonly page: number; readonly words: ReadonlyArray<number>; readonly shape?: string; /** Start by tagging. */ readonly tag?: boolean; /** What a new tag is filled in with. */ readonly need?: Shown["need"] }
   readonly past: Past; /** Show the strict ACE sentences instead of plain English. */ readonly ace: boolean
 }
 const none = build([], [], noEdits), emptyV = vocab([])
-let state: State = { docs: [], guides: [], own: [], edits: noEdits, memory: {}, standing: [], suggested: [], skipped: [], project: none, ctx: { v: emptyV, project: none, memory: {}, standing: [], suggest: () => [] }, rejected: new Map(), busy: "Starting", errors: [], view: "ask", back: "files", past: noPast, ace: false }
+let state: State = { docs: [], guides: [], needs: [], own: [], edits: noEdits, memory: {}, standing: [], suggested: [], skipped: [], project: none, ctx: { v: emptyV, project: none, memory: {}, standing: [], suggest: () => [] }, rejected: new Map(), busy: "Starting", errors: [], view: "ask", back: "files", past: noPast, ace: false }
 const listeners = new Set<() => void>()
 const put = (p: Partial<State>) => { state = { ...state, ...p }; if (p.memory || p.standing) state = { ...state, ctx: { ...state.ctx, memory: state.memory, standing: state.standing } }; listeners.forEach((l) => l()) }
 export const useDesk = () => useSyncExternalStore((f) => { listeners.add(f); return () => listeners.delete(f) }, () => state)
@@ -55,23 +57,23 @@ const rebuild = () => chain = chain.then(async () => {
   const out = await runtime.runPromiseExit(Effect.gen(function* () { return yield* (yield* Kb).load(project.dictionary, project.sentences.map((s) => [s.id, s.text] as const)) }))
   if (Exit.isFailure(out)) { put({ project, busy: "", errors: [...state.errors, `The reasoner failed: ${failed(out.cause)}`] }); return }
   const v = vocab(out.value.triples)
-  put({ project, ...propose(project), rejected: out.value.rejected, ctx: { v, project, memory: state.memory, standing: state.standing, suggest: suggestions(v), docs: state.docs }, busy: "" })
+  put({ project, ...propose(project), rejected: out.value.rejected, ctx: { v, project, memory: state.memory, standing: state.standing, suggest: suggestions(v), docs: state.docs, needs: state.needs }, busy: "" })
   await save()
 })
 
 let source: { readonly project: Project; readonly find: ReturnType<typeof searcher> } | undefined
 /** On the chat page a file opens inside the conversation. */
-const inChat = (src: Src & { readonly tag?: boolean }) => window.dispatchEvent(new CustomEvent("show-file", { detail: src }))
+const inChat = (src: Src & { readonly tag?: boolean; readonly need?: Shown["need"] }) => window.dispatchEvent(new CustomEvent("show-file", { detail: src }))
 const store = <A>(f: (s: typeof Store.Service) => Effect.Effect<A>) => runtime.runPromise(Effect.flatMap(Store, f))
 const keepPast = (past: Past) => { put({ past }); void store((s) => s.keepPast(past)) }
 const from = () => state.view === "file" ? {} : { back: state.view }
 export const desk = {
   start: async () => {
-    const out = await runtime.runPromiseExit(Effect.gen(function* () { const f = yield* Files, s = yield* Store; return { guides: yield* f.guides, saved: yield* s.load } }))
+    const out = await runtime.runPromiseExit(Effect.gen(function* () { const f = yield* Files, s = yield* Store; return { guides: yield* f.guides, needs: yield* f.needs, saved: yield* s.load } }))
     if (Exit.isFailure(out)) { put({ busy: "", errors: [failed(out.cause)] }); return }
     const s = out.value.saved
     put({ past: await runtime.runPromise(Effect.flatMap(Store, (x) => x.past)) })
-    put({ guides: out.value.guides, ...(s ? { docs: s.docs, own: s.guides, edits: { ...noEdits, ...s.edits }, memory: s.memory, standing: s.standing ?? [] } : {}) })
+    put({ guides: out.value.guides, needs: out.value.needs, ...(s ? { docs: s.docs, own: s.guides, edits: { ...noEdits, ...s.edits }, memory: s.memory, standing: s.standing ?? [] } : {}) })
     await rebuild()
   },
   add: async (files: ReadonlyArray<File>) => {
@@ -154,7 +156,7 @@ export const desk = {
   /** On a phone the chat is a page of its own. On a wide screen it is always there. */
   showChat: () => { if (matchMedia("(max-width: 900px)").matches) put({ view: "ask" }) },
   openDoc: (doc: string, page = 0, tag = false) => state.view === "chat" ? inChat({ doc, page, words: [], tag }) : put({ ...from(), view: "file", open: { doc, page, words: [], tag } }),
-  openSrc: (s: Src & { readonly tag?: boolean }) => state.view === "chat" ? inChat(s) : put({ ...from(), view: "file", open: s }),
+  openSrc: (s: Src & { readonly tag?: boolean; readonly need?: Shown["need"] }) => state.view === "chat" ? inChat(s) : put({ ...from(), view: "file", open: s }),
   say: (busy: string) => put({ busy }),
   dismiss: () => put({ errors: [] })
 }

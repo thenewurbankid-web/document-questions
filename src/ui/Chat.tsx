@@ -21,9 +21,10 @@ import { question, questionGrammar, questionTurns } from "../core/rewrite.ts"
 import { answer, type Answered, compare, desk, now, record, type Side, useDesk } from "../desk.ts"
 import { canRunModels, lookUp, runtime, Words, wordModel, wordsReady } from "../services.ts"
 import { Effect } from "effect"
-import { Result, SideBySide } from "./Answer.tsx"
+import { Result, SideBySide, WorkedOut } from "./Answer.tsx"
+import type { Worked } from "../core/needs.ts"
 
-interface Msg { readonly id: number; readonly from: "you" | "tool"; readonly lines: ReadonlyArray<string>; readonly ask?: Ask; readonly answered?: Answered; readonly side?: Side; readonly menu?: boolean; /** Something the rules could not do alone, which the model may help with. */ readonly ai?: { readonly for: "question" | "rule" | "answer"; readonly text: string; readonly slots?: Slots }; readonly file?: At; readonly panel?: Panel; readonly found?: { readonly list: ReadonlyArray<Passage>; readonly words: ReadonlyArray<string> }; readonly cites?: ReadonlyArray<Cited>; readonly code?: string; /** A question the files leave open, which may be answered from elsewhere. */ readonly outside?: string; readonly web?: ReadonlyArray<Article>; /** Where an answer comes from when it is not from the files. */ readonly apart?: string; /** A file whose columns are worth checking. */ readonly columns?: string }
+interface Msg { readonly id: number; readonly from: "you" | "tool"; readonly lines: ReadonlyArray<string>; readonly ask?: Ask; readonly answered?: Answered; readonly side?: Side; readonly menu?: boolean; /** Something the rules could not do alone, which the model may help with. */ readonly ai?: { readonly for: "question" | "rule" | "answer"; readonly text: string; readonly slots?: Slots }; readonly file?: At; readonly panel?: Panel; readonly found?: { readonly list: ReadonlyArray<Passage>; readonly words: ReadonlyArray<string> }; readonly cites?: ReadonlyArray<Cited>; readonly code?: string; /** A question the files leave open, which may be answered from elsewhere. */ readonly outside?: string; readonly web?: ReadonlyArray<Article>; /** Where an answer comes from when it is not from the files. */ readonly apart?: string; /** A file whose columns are worth checking. */ readonly columns?: string; /** An area worked out from facts. */ readonly worked?: Worked }
 type Waiting = { readonly flow: FlowId; readonly slots: Slots; readonly ask: Ask } | { readonly clarify: string; readonly key: string; readonly text: string; readonly ask: Ask }
 let id = 0
 const plainWords = (t: string) => wordsIn(t).join(" ") || t
@@ -55,7 +56,8 @@ export const Chat = () => {
       if (a.do === "record") tool([], { side: record(a.thing) })
       if (a.do === "compare") tool([], { side: await compare(a.field, a.a, a.b) })
       if (a.do === "doubts") { if (now().view === "chat") tool([], { panel: "doubts" }); else desk.show("doubts") }
-      if (a.do === "save") { await desk.addFacts(a.facts, a.replaces); tool([now().rejected.size ? "I saved it, but the reasoner can't read some sentences. They are at the top of the Facts page, under All sentences." : "Done, that is saved. My answers use it from now on."]) }
+      if (a.do === "save") { await desk.addFacts(a.facts, a.replaces); if (a.remember) desk.remember(...a.remember); tool([now().rejected.size ? "I saved it, but the reasoner can't read some sentences. They are at the top of the Facts page, under All sentences." : "Done, that is saved. My answers use it from now on."]); if (a.then) { setWorking(false); await go(a.then.flow, a.then.slots) } }
+      if (a.do === "worked") tool([], { worked: a.worked })
       if (a.do === "group") { const r = await answer({ ...a.query, want: "list" }), g = grouped(a.query, a.by, r.things.map((t) => t.name), now().ctx.v); tool([], { side: { title: "", ...g, sources: r.sources } }) }
       if (a.do === "search") await look(a.text, isQuestion(a.text) ? undefined : false)
       if (a.do === "file") { const s = { ...a.src, tag: a.tag }; if (now().view === "chat") { tool([a.tag ? `Here is ${nameOf(s.doc)}. Mark the part you mean, then name it and add its facts.` : `Here is ${nameOf(s.doc)}.`], { file: s }) } else desk.openSrc(s) }
@@ -65,7 +67,7 @@ export const Chat = () => {
   }
   const go = async (flow: FlowId, slots: Slots) => {
     const s = next(flow, slots, now().ctx)
-    if ("ask" in s) { setWaiting({ flow, slots, ask: s.ask }); tool([...(s.ask.say ?? []), s.ask.text], { ask: s.ask }) }
+    if ("ask" in s) { setWaiting({ flow, slots, ask: s.ask }); tool([...(s.ask.say ?? []), s.ask.text], { ask: s.ask, ...(s.ask.file ? { file: s.ask.file } : {}) }) }
     else { setWaiting(undefined); await act(s.action, s.say) }
   }
   const nameOf = (doc: string) => now().docs.find((d) => d.id === doc)?.name ?? "the file"
@@ -173,6 +175,7 @@ export const Chat = () => {
       else { await desk.apart(v.leave, v.group); if (v.leave === v.main) { const other = v.group.find((x: string) => x !== v.leave), swap = (x: unknown) => x === v.leave ? other : x; slots = { ...slots, a: swap(slots["a"]), b: swap(slots["b"]), rules: (slots["rules"] ?? []).map((r: any) => ({ ...r, value: swap(r.value) })) } } }
       setWorking(false); await go(w.flow, slots); return
     }
+    if (w.ask.keep) desk.remember(w.ask.keep, String(o.value))
     await go(w.flow, fill(w.slots, w.ask.slot, o.value))
   }
   const send = async () => {
@@ -194,6 +197,8 @@ export const Chat = () => {
   }
   const start = (flow: FlowId, label: string) => { post({ from: "you", lines: [label] }); void go(flow, {}) }
   const live = useRef({ fresh, reopen, go, post }); live.current = { fresh, reopen, go, post }
+  // A tag saved in a file shown with a question answers it, so the conversation goes on by itself.
+  useEffect(() => { const w = waiting; if (!w || !("flow" in w) || w.flow !== "need" || !w.ask.file || working) return; const s = next("need", w.slots, ctx); if (!("ask" in s) || s.ask.slot !== w.ask.slot || s.ask.options.map((x) => x.label).join() !== w.ask.options.map((x) => x.label).join()) { tool(["Thank you, I have that now."]); void go("need", w.slots) } }, [ctx])
   useEffect(() => { const off = [on("new-chat", () => live.current.fresh()), on("open-chat", (x: string) => void live.current.reopen(x)), on("files-added", (ids: ReadonlyArray<string>) => {
       const s = now(), d = s.docs.find((d) => ids.includes(d.id) && !s.project.guideOf.has(d.id) && !s.project.copies.has(d.id) && columnsOf(d).some((t) => !s.edits.columns[t.key]))
       if (d) { const t = columnsOf(d)[0]!, type = s.project.sentences.find((x) => / is an? [\w-]+\.$/.test(x.text) && x.src.some((y) => y.doc === d.id))?.text.replace(/^.* (\S+)\.$/, "$1") ?? "record"; live.current.post({ from: "tool", lines: [`I read each row of ${d.name} as ${/^[aeiou]/.test(type) ? "an" : "a"} ${readable(type)}, with these columns: ${t.heads.filter(Boolean).join(", ")}.`], columns: d.id }) }
@@ -219,7 +224,7 @@ export const Chat = () => {
       {m.code && <details><summary>The strict ACE version</summary><code>{m.code}</code></details>}
       {m.file && (shown.has(m.id) ? <InlineFile src={m.file} /> : <button onClick={() => setAgain((x) => new Set(x).add(m.id))}>Show {nameOf(m.file.doc)} again</button>)}
       {m.panel && <div className="inline panel">{m.panel === "facts" ? <Facts /> : m.panel === "table" ? <TableView /> : m.panel === "suggested" ? <Suggested /> : m.panel === "doubts" ? <Doubts /> : <FilesPane />}</div>}
-      {m.answered && <Result a={m.answered} compact />}{m.side && <SideBySide s={m.side} />}
+      {m.worked && <WorkedOut w={m.worked} />}{m.answered && <Result a={m.answered} compact />}{m.side && <SideBySide s={m.side} />}
     </div>)}{working && <p className="dim">{step || "Working…"}</p>}<div ref={end} /></div>
     <div className="compose">
       {standing.length > 0 && <div className="chips">{standing.map((r, i) => <button key={i} className="chip on" onClick={() => desk.standing(standing.filter((_, k) => k !== i))} title="Remove">Always {say(r)} ✕</button>)}</div>}
