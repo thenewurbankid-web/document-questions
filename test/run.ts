@@ -93,6 +93,7 @@ const talks: ReadonlyArray<ReadonlyArray<readonly [string, string]>> = [
   [["largest quantity", "100"], ["who bought it", "1 customer"], ["how many orders did they make", "1 order"]],
   [["list orders", "5 orders"], ["what about asha traders", "3 orders"], ["in april", "2 orders"], ["open the second one", "Order-1005"], ["the first one", "Order-1003"]],
   [["orders from asha traders", "3 orders"], ["total price of orders", "₹14,040"], ["list customers", "3 customers"]],
+  [["orders that are not delivered", "2 orders"], ["who bought them", "2 customers"], ["who is rza", "none"]],
   [["who bought order 1002", "1 customer"], ["what is the weather", "none"]]
 ]
 for (const talk of talks) { let b: Before | undefined; for (const [q, want] of talk) {
