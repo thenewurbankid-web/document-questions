@@ -203,9 +203,11 @@ export type Heard =
   | { readonly kind: "flow"; readonly flow: FlowId; readonly slots: Slots }
   | { readonly kind: "keep"; readonly rules: ReadonlyArray<Rule> }
   | { readonly kind: "clarify"; readonly ask: string; readonly key: string; readonly options: ReadonlyArray<Option> }
-  | { readonly kind: "none"; readonly why: string; readonly close: ReadonlyArray<Suggestion>; readonly need?: { readonly kind: string; readonly prop?: string } }
+  | { readonly kind: "none"; readonly why: string; readonly close: ReadonlyArray<Suggestion>; readonly need?: { readonly kind: string; readonly prop?: string; readonly list?: boolean } }
 /** Talk about the conversation itself. */
 export const aside = (t: string): "why" | "asked" | "thanks" | "mind" | undefined => { const s = t.trim().toLowerCase().replace(/[?.!]+$/, ""); return /^(why|how come|are you sure|how (did|do) you (get|know|work|find|count).*|where (did|does) (that|this|it) come from)$/.test(s) ? "why" : /^(what did i (just )?(ask|say)|what (have|did) i asked?( before| so far)?|(what was )?my (last|previous|earlier) (question|message)s?)$/.test(s) ? "asked" : /^(thanks?|thank you|thx|ty|great|nice|cool|perfect)( (a lot|so much|you))?$/.test(s) ? "thanks" : /^(what do you (understand|know|remember)( so far)?|what are we talking about)$/.test(s) ? "mind" : undefined }
+/** A whole question or command, and not a few words that search the choices on offer. */
+export const wholeAsk = (t: string) => t.trim().split(/\s+/).length >= 4 && /^(?:please |pls |can you |could you )?(?:calculate|compute|calc|work out|how|what|whats|which|who|whose|when|where|why|total|sum|add up|average|count|list|show|find|get|give|tell|compare|is|are|do|does|did|search|look)\b/i.test(t.trim())
 /** Words that leave the choice to the tool, so they are not searched for. */
 export const anything = (t: string) => /^(any ?thing|any|every ?thing|all|all of (it|them)|some ?thing|what ?ever|not sure|no idea|idk|i (do not|don'?t) know|you (choose|pick|decide))$/i.test(t.trim().replace(/[.!?]+$/, ""))
 /** Reads typed text only as a way into one of the flows. */

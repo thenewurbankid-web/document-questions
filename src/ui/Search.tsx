@@ -44,7 +44,7 @@ export const Search = () => {
   }
   useEffect(() => { const s = handed.query; if (s) { handed.query = undefined; take(s) } }, [])
   // Do not open a phone's keyboard before the box is touched.
-  useEffect(() => { if (matchMedia("(max-width: 900px)").matches) setTimeout(() => (document.activeElement as HTMLElement | null)?.blur(), 0) }, [])
+  useEffect(() => { if (matchMedia("(max-width: 900px), (pointer: coarse)").matches) setTimeout(() => (document.activeElement as HTMLElement | null)?.blur(), 0) }, [])
   const [hot, setHot] = useState(-1), go = () => { const x = items[hot], t = text.trim(); setText(""); setHot(-1); if (x) take(x.query); else if (t) enter(t) }
   const box = useCombobox({ items, inputValue: text, isOpen: true, itemToString: (x) => x?.text ?? "", selectedItem: null, highlightedIndex: hot, onHighlightedIndexChange: (c) => setHot(c.highlightedIndex ?? -1), onSelectedItemChange: (c) => { if (c.selectedItem) { take(c.selectedItem.query); setText(""); setHot(-1) } } })
   if (!query || !full) return <p className="empty">No records yet.</p>

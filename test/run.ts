@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { engine } from "./engine.mjs"
-import { anything, explained, hear, next, type Context } from "../src/core/flows.ts"
+import { anything, explained, wholeAsk, hear, next, type Context } from "../src/core/flows.ts"
 import { aboutOne, type Before, follow, leans, whole } from "../src/core/follow.ts"
 import { build, noEdits } from "../src/core/project.ts"
 import { factAce } from "../src/core/ace.ts"
@@ -109,6 +109,8 @@ for (const talk of talks) { let b: Before | undefined; for (const [q, want] of t
   assert.deepEqual(["they are not delivered", "it has no order date", "blah blah"].map((t) => explained(t, "order", ctx).map((r) => `${r.field} ${r.operator}`)), [["quality !="], ["order-date lacks"], []]) }
 // The model may only pick a line that stands for a filter.
 { const from = choices("2,500 rupees", v, "order"); assert.deepEqual(picked("orders with a price over 2,500", from), { field: "price", operator: ">", value: "2500" }); assert.equal(picked("orders that are nice", from), undefined) }
+assert.deepEqual(["calculate area left orders for sale", "How many deeds are there?", "sale deeds", "asha traders", "customer asha traders 2025"].map(wholeAsk), [true, true, false, false, false])
+{ const h = hear("calculate price of orders left for sale", ctx); assert.ok(h.kind === "none" && h.need?.list && h.need.kind === "order" && h.need.prop === "price") }
 // The word and the unit decide which figure is meant, and the person is asked when two fit.
 { const read = (q: string, c: Context = ctx) => { const h = hear(q, c); return h.kind === "flow" ? (h.slots["rules"] ?? []).map((r: any) => `${r.field} ${r.operator} ${r.value}`).join("; ") : h.kind === "clarify" ? h.options.map((x) => x.label).join(" or ") : h.kind === "none" && h.need ? `needs ${h.need.prop ?? "a figure"}` : h.kind }
   for (const [q, want] of [["orders over 2,000 rupees", "price > 2000"], ["total quantity of orders over 2000 rupees", "price > 2000"], ["orders over 2000", "quantity or price"], ["orders with a quantity of 15", "quantity = 15"], ["orders between 1000 and 2000 rupees", "price between 1000,2000"], ["orders 40 ft wide", "needs width"], ["orders of 3k rs or more", "price >= 3000"]] as const) assert.equal(read(q), want, q)

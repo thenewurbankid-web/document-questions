@@ -9,6 +9,15 @@ import { History } from "./ui/History.tsx"
 import { Search } from "./ui/Search.tsx"
 import "./style.css"
 
+/** Chrome's "Desktop site" setting lays a phone out like a wide screen with tiny letters. The one-column layout is used there as well. */
+const phone = matchMedia("(pointer: coarse)").matches && Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) > 1.6
+const widePhone = phone && screen.height > screen.width && innerWidth > 900
+if (widePhone) {
+  document.documentElement.classList.add("widePhone"); document.documentElement.style.fontSize = `${Math.round(15 * Math.min(2.5, innerWidth / screen.width))}px`
+  const fit = (rules: CSSRuleList) => { for (const r of rules) if (r instanceof CSSMediaRule) r.media.mediaText = r.media.mediaText.replace(/(max-width: |width <= ?)(?:900|1150)px/, "$12000px").replace(/(min-width: |width >= ?)(?:901|1200)px/, "$12001px") }
+  for (const s of document.styleSheets) if (!s.href || s.href.startsWith(location.origin)) fit(s.cssRules)
+}
+
 /** Two things are always in front: asking and files. Everything else is under More. */
 const App = () => {
   const { view, project, busy, suggested, docs, edits, ctx, errors } = useDesk(), [more, setMore] = useState(false), [over, setOver] = useState(false)

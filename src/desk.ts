@@ -153,7 +153,7 @@ export const desk = {
   dropSearch: (text: string) => keepPast({ ...state.past, searches: state.past.searches.filter((s) => s.text !== text) }),
   clearPast: () => { for (const c of state.past.chats) void store((s) => s.dropChat(c.id)); keepPast(noPast) },
   /** On a phone the chat is a page of its own. On a wide screen it is always there. */
-  showChat: () => { if (matchMedia("(max-width: 900px)").matches) put({ view: "ask" }) },
+  showChat: () => { if ((matchMedia("(max-width: 900px)").matches || document.documentElement.classList.contains("widePhone"))) put({ view: "ask" }) },
   openDoc: (doc: string, page = 0, tag = false) => state.view === "chat" ? inChat({ doc, page, words: [], tag }) : put({ ...from(), view: "file", open: { doc, page, words: [], tag } }),
   openSrc: (s: Src & { readonly tag?: boolean }) => state.view === "chat" ? inChat(s) : put({ ...from(), view: "file", open: s }),
   say: (busy: string) => put({ busy }),

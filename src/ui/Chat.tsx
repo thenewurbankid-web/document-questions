@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { plural, properName, readable, singular } from "../core/ace.ts"
 import { aboutOne, type Before, follow, leans, whole, wholeTurns } from "../core/follow.ts"
-import { type Action, anything, aside, type Ask, explained, type Learn, fill, type FlowId, grouped, hear, menu, next, type Panel, type Slots } from "../core/flows.ts"
+import { type Action, anything, aside, type Ask, explained, type Learn, fill, type FlowId, grouped, hear, menu, next, type Panel, type Slots, wholeAsk } from "../core/flows.ts"
 import { matcher, type Option } from "../core/fuzzy.ts"
 import { meaning } from "../core/mind.ts"
 import { tidy } from "../core/tidy.ts"
@@ -19,7 +19,7 @@ import { type At, InlineFile } from "./FileView.tsx"
 import { Mind } from "./Mind.tsx"
 import { plan, type Query, type Rule } from "../core/query.ts"
 import { History } from "./History.tsx"
-import { Doubts, Facts, FilesPane, TableView } from "./Panels.tsx"
+import { AddFiles, Doubts, Facts, FilesPane, TableView } from "./Panels.tsx"
 import { Cites, Passages } from "./Passages.tsx"
 import { handed } from "./Search.tsx"
 import { type Need, Waiting as Waiter } from "./Need.tsx"
@@ -117,12 +117,12 @@ export const Chat = () => {
   const askFor = (need: Need, why: ReadonlyArray<string>, hits: ReadonlyArray<Passage>) => {
     const docs = now().docs, unread = docs.filter((d) => d.kind === "image" && !now().edits.drawings[d.id]?.marks.some((m) => m.name && m.kind)), at = [...new Map(hits.flatMap((h) => h.src && !unread.some((d) => d.id === h.src!.doc) ? [[h.src.doc, h.src] as const] : [])).values()].slice(0, 2), rest = docs.filter((d) => d.kind !== "ace" && !unread.includes(d) && !at.some((x) => x.doc === d.id) && !now().project.copies.has(d.id))
     const files = [...unread.map((d) => ({ doc: d.id, page: 0, words: [] as ReadonlyArray<number>, name: d.name })), ...at.map((x) => ({ ...x, name: nameOf(x.doc) })), ...rest.map((d) => ({ doc: d.id, page: 0, words: [] as ReadonlyArray<number>, name: d.name }))].slice(0, 5)
-    tool([...why, unread.length ? `${unread.length === 1 ? `${unread[0]!.name} is a picture I haven't read, so it may be there.` : `${unread.length} pictures haven't been read, so it may be there.`}` : "", files.length ? `Where can I find it? Pick a file and I'll open it here, so you can show me.${need.prop && !need.each ? ` If you know the ${readable(need.prop)}, just type it.` : ""}` : "Add the file that has it, or tell me here."].filter(Boolean), { need: { ...need, files, parts: hits.length } })
+    tool([...why, unread.length ? `${unread.length === 1 ? `${unread[0]!.name} is a picture I haven't read, so it may be there.` : `${unread.length} pictures haven't been read, so it may be there.`}` : "", need.list ? `Add that list here${files.length ? ", or pick a file that shows it and I'll open it" : ""}.` : files.length ? `Where can I find it? Pick a file and I'll open it here, so you can show me.${need.prop && !need.each ? ` If you know the ${readable(need.prop)}, just type it.` : ""}` : "Add the file that has it, or tell me here."].filter(Boolean), { need: { ...need, files, parts: hits.length } })
   }
   const load = (need: Need, f: At & { readonly name: string }) => {
     const { files: _, parts: __, ...n } = need as Need & { files?: unknown; parts?: unknown }, { name, ...src } = f, kind = n.kind && readable(n.kind), pic = now().docs.find((d) => d.id === f.doc)?.kind === "image"
     post({ from: "you", lines: [name] })
-    tool([`Here is ${name}. ${kind ? `Mark each ${kind}, and give its ${readable(n.prop ?? "figure")}.` : "Mark the part that answers it, then name it and add what it says."}${pic && n.prop && /^(area|size)$/.test(n.prop) ? " If you set the scale first, I can estimate the area of each box for you." : ""}`], { file: { ...src, tag: true, ...(n.kind || n.prop ? { want: { kind: n.kind ?? "", prop: n.prop ?? "" } } : {}) }, about: { things: [], files: [src] } })
+    tool([`Here is ${name}. ${n.list ? `Mark each ${kind || "one"}${n.prop ? ` and give its ${readable(n.prop)}` : ""}. Then tell me which are left, for example "${kind || "number"} 5 is available".` : kind ? `Mark each ${kind}, and give its ${readable(n.prop ?? "figure")}.` : "Mark the part that answers it, then name it and add what it says."}${pic && n.prop && /^(area|size)$/.test(n.prop) ? " If you set the scale first, I can estimate the area of each box for you." : ""}`], { file: { ...src, tag: true, ...(n.kind || n.prop ? { want: { kind: n.kind ?? "", prop: n.prop ?? "" } } : {}) }, about: { things: [], files: [src] } })
     post({ from: "tool", lines: [], wait: n })
   }
   /** The model only rewords the question. The person confirms the wording, and the rules work out the answer. */
@@ -277,19 +277,19 @@ export const Chat = () => {
     setText("")
     if (/^(cancel|stop|menu|help|start over)$/i.test(t)) { post({ from: "you", lines: [t] }); setWaiting(undefined); tool(["I can help with any of these. You can also just ask in your own words."], { menu: true }); return }
     if (waiting) {
-      const m = matcher(waiting.ask.options)(t), hit = m.exact ?? (m.close.length === 1 && !m.weak ? m.close[0] : undefined)
+      const asks = wholeAsk(t), m = matcher(waiting.ask.options)(t), hit = m.exact ?? (!asks && m.close.length === 1 && !m.weak ? m.close[0] : undefined)
       if (hit) { await choose({ ...hit, label: t === hit.label ? t : `${t} (${hit.label})` }); return }
       if ("flow" in waiting && waiting.slots["learn"] && waiting.ask.slot === "filter") {
         const type = waiting.slots["find"].find as string, rules = explained(t, type, now().ctx); post({ from: "you", lines: [t] })
         if (rules.length) { await go("rule", { ...waiting.slots, rules, ready: true }); return }
-        const h = hear(t, now().ctx); if (h.kind === "flow" && h.flow !== "tell" && h.flow !== "rule") { setWaiting(undefined); await read(t); return }
+        const h = hear(t, now().ctx); if (asks || h.kind === "flow" && h.flow !== "tell" && h.flow !== "rule") { setWaiting(undefined); await read(t); return }
         if (gpu && wordsReady.get()) { await means(t, waiting.slots); return }
         tool(["I couldn't match that to what my facts say. Please pick one of these, or use the words from your files.", waiting.ask.text], { ask: waiting.ask }); return
       }
-      if (waiting.ask.free && "flow" in waiting) { post({ from: "you", lines: [t] }); await go(waiting.flow, fill(waiting.slots, waiting.ask.slot, waiting.ask.slot === "property" ? t.toLowerCase().replace(/\s+/g, "-") : t)); return }
+      if (!asks && waiting.ask.free && "flow" in waiting) { post({ from: "you", lines: [t] }); await go(waiting.flow, fill(waiting.slots, waiting.ask.slot, waiting.ask.slot === "property" ? t.toLowerCase().replace(/\s+/g, "-") : t)); return }
       post({ from: "you", lines: [t] })
       // A whole new question beats a poor match for the one being asked.
-      const h = hear(t, ctx); if (/^(save|rule|reword|doubt)$/.test(waiting.ask.slot) && !m.close.length || h.kind === "flow" || h.kind === "keep" || h.kind === "menu") { setWaiting(undefined); await read(t); return }
+      const h = hear(t, ctx); if (asks || /^(save|rule|reword|doubt)$/.test(waiting.ask.slot) && !m.close.length || h.kind === "flow" || h.kind === "keep" || h.kind === "menu") { setWaiting(undefined); await read(t); return }
       const ask = { ...waiting.ask, options: m.close, text: m.close.length ? "Did you mean one of these?" : `Nothing matches "${t}". ${waiting.ask.text}` }
       if (!m.close.length) { tool([ask.text], { ask: waiting.ask }); return }
       tool([ask.text], { ask }); return
@@ -300,8 +300,11 @@ export const Chat = () => {
   const correct = async (q: Query, said: string) => { post({ from: "you", lines: [said] }); setWaiting(undefined); await ask1(q, []) }
   const ask1 = async (q: Query, extra: ReadonlyArray<Rule>, notes: ReadonlyArray<string> = []) => { const base = { find: q.find, ...(q.via ? { via: q.via } : {}) }, slots = { find: base, rules: [...q.where.rules, ...extra], ready: true, notes }; await (q.want === "count" || q.want === "list" ? go(q.want, slots) : go("total", { ...slots, want: q.want, of: { of: q.of, find: q.via ?? q.find } })) }
   const start = (flow: FlowId, label: string) => { post({ from: "you", lines: [label] }); void go(flow, {}) }
-  const live = useRef({ fresh, reopen, go, post }); live.current = { fresh, reopen, go, post }
+  const live = useRef({ fresh, reopen, go, post, log }); live.current = { fresh, reopen, go, post, log }
   useEffect(() => { const off = [on("new-chat", () => live.current.fresh()), on("open-chat", (x: string) => void live.current.reopen(x)), on("files-added", (ids: ReadonlyArray<string>) => {
+      // A file added while something was missing may hold it.
+      const last = live.current.log.findLast((m) => m.cut || m.answered || m.need || m.wait), missing = last?.need ?? last?.wait
+      if (missing) { const { files: _, parts: __, ...need } = missing as Need & { files?: unknown; parts?: unknown }; setTimeout(() => live.current.post({ from: "tool", lines: ["I have read the new file."], wait: need }), 0) }
       const s = now(), d = s.docs.find((d) => ids.includes(d.id) && !s.project.guideOf.has(d.id) && !s.project.copies.has(d.id) && columnsOf(d).some((t) => !s.edits.columns[t.key]))
       if (d) { const t = columnsOf(d)[0]!, type = s.project.sentences.find((x) => / is an? [\w-]+\.$/.test(x.text) && x.src.some((y) => y.doc === d.id))?.text.replace(/^.* (\S+)\.$/, "$1") ?? "record"; live.current.post({ from: "tool", lines: [`I read each row of ${d.name} as ${/^[aeiou]/.test(type) ? "an" : "a"} ${readable(type)}, with these columns: ${t.heads.filter(Boolean).join(", ")}.`], columns: d.id }) }
     }), on("show-file", (x: At) => live.current.post({ from: "tool", lines: [], file: x })),
@@ -323,7 +326,7 @@ export const Chat = () => {
       {m.ai && <div className="options"><button onClick={() => { const a = m.ai!; setWaiting(undefined); void (a.for === "question" ? reword(a.text) : a.for === "rule" ? means(a.text, a.slots!) : look(a.text, true)) }}>{{ question: "Let an AI model work out what I mean", rule: "Let an AI model work out which records I mean", answer: "Let an AI model read these parts and answer" }[m.ai.for]}<span>{wordsReady.get() ? "Runs in this browser." : `${wordModel.gb} GB download, once. Runs in this browser.`}</span></button></div>}
       {m.web && m.web.map((a, i) => i === 0 ? <div key={a.url}><p><b>{a.title}</b></p><p>{a.text}</p><p><a href={a.url} target="_blank" rel="noreferrer">Read it on Wikipedia</a></p></div> : <p key={a.url} className="dim">{i === 1 ? "Other pages: " : ""}<a href={a.url} target="_blank" rel="noreferrer">{a.title}</a></p>)}
       {(m.alone || m.keep) && m.id === log.at(-1)?.id && <div className="options">{m.alone && <button disabled={off} onClick={() => { const t = m.alone!; post({ from: "you", lines: [`${t} (a new question)`] }); void read(t, false, true) }}>I meant a new question</button>}{m.keep && <button disabled={off} onClick={() => { desk.standing([...now().standing, ...m.keep!]); tool([`From now on I'll only use records ${m.keep!.map(say).join(" and ")}.`]) }}>Use this for every question</button>}</div>}
-      {m.need && m.id === log.findLast((x) => x.need)?.id && <div className="options">{m.need.files.map((f) => <button key={f.doc + f.page} disabled={off} onClick={() => load(m.need!, f)}>{f.name}{f.page > 0 && `, page ${f.page + 1}`}</button>)}{m.need.parts > 0 && <button disabled={off} onClick={() => { const r = desk.find(m.need!.text); tool(["These parts share a word with your question. They don't give the answer by themselves."], { found: { list: r.hits, words: wordsIn(m.need!.text) } }) }}>Show where the files mention it</button>}</div>}
+      {m.need && m.id === log.findLast((x) => x.need)?.id && !log.some((x) => x.id > m.id && x.wait) && <div className="options"><AddFiles label={m.need.list ? "Add the list" : "Add a file"} />{m.need.files.map((f) => <button key={f.doc + f.page} disabled={off} onClick={() => load(m.need!, f)}>{f.name}{f.page > 0 && `, page ${f.page + 1}`}</button>)}{m.need.parts > 0 && <button disabled={off} onClick={() => { const r = desk.find(m.need!.text); tool(["These parts share a word with your question. They don't give the answer by themselves."], { found: { list: r.hits, words: wordsIn(m.need!.text) } }) }}>Show where the files mention it</button>}</div>}
       {m.wait && m.id === log.at(-1)?.id && <Waiter need={m.wait} off={off} done={() => { const q = m.wait!.text; tool([`Back to your question: "${q}".`]); void read(q, false, !m.wait!.linked) }} />}
       {m.outside && <div className="options"><button disabled={off} onClick={() => void wikipedia(plainWords(m.outside!), m.topic)}>Search Wikipedia for "{`${plainWords(m.outside)} ${m.topic ?? ""}`.trim()}"<span>Sends only these words to Wikipedia.</span></button>{gpu && wordsReady.get() && <button disabled={off} onClick={() => void general(m.outside!)}>Ask the AI anyway<span>From its own memory, which can be wrong.</span></button>}{docs.length > 0 && <button disabled={off} onClick={() => askFor({ text: m.outside! }, [], [])}>It is in my files, let me show you</button>}</div>}
       {m.cites && <Cites list={m.cites} />}{m.found && <Passages list={m.found.list} words={m.found.words} />}
@@ -337,7 +340,7 @@ export const Chat = () => {
       {standing.length > 0 && <div className="chips">{standing.map((r, i) => <button key={i} className="chip on" onClick={() => desk.standing(standing.filter((_, k) => k !== i))} title="Remove">Always {say(r)} ✕</button>)}</div>}
       {!waiting && text.trim() && asks.length > 0 && <div className="typed">{asks.map((x) => <button key={x.text} disabled={off} onClick={() => ask(x)}>{x.text}</button>)}</div>}
       {typed.length > 0 && <div className="typed">{typed.map((o, i) => <button key={i} onClick={() => { setText(""); void choose(o) }}>{o.label}</button>)}</div>}
-      <form onSubmit={(e) => { e.preventDefault(); void send() }}><input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={waiting ? "Type to search the choices" : "Type a question"} aria-label="Message" /><button className="primary" disabled={working || !text.trim()}>Send</button></form>
+      <form onSubmit={(e) => { e.preventDefault(); void send() }}><input ref={input} value={text} onChange={(e) => setText(e.target.value)} placeholder={waiting?.ask.options.length ? "Search the choices, or ask anything" : "Type a question"} aria-label="Message" /><button className="primary" disabled={working || !text.trim()}>Send</button></form>
       <div className="under">{gpu === true && (wordsReady.get() ? <span>The AI is on. <button className="link" disabled={off} onClick={() => { wordsReady.set(false); tool(["The AI is off. It stays downloaded, so turning it on again is quick."]) }}>Turn off</button></span> : <button disabled={off} onClick={() => void turnOn()}>Turn on AI{wordsReady.had() ? "" : ` (${wordModel.gb} GB download, once)`}</button>)}{gpu === false && <span>AI can't run in this browser. It needs a recent Chrome or Edge with graphics support (WebGPU).</span>}
       {view === "chat" && <button className="link mindbtn" onClick={() => setMind(true)}>What I understand</button>}<button className="link can" disabled={off} onClick={() => { setWaiting(undefined); tool(["I can help with any of these. You can also just ask in your own words."], { menu: true }) }}>What can you do?</button></div>
     </div></aside>

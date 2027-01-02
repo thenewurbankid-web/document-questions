@@ -13,10 +13,10 @@ import { Said, Strict } from "./Said.tsx"
 
 export const download = (name: string, text: string, type = "text/plain") => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000) }
 
-export const AddFiles = () => {
+export const AddFiles = ({ label }: { label?: string }) => {
   const { busy } = useDesk(), pick = useRef<HTMLInputElement>(null)
   return <><input ref={pick} type="file" multiple hidden onChange={(e) => { void desk.add([...(e.target.files ?? [])]); e.target.value = "" }} />
-    <button className="primary big" disabled={!!busy} onClick={() => pick.current?.click()}>Add files or a zip</button></>
+    <button className={label ? "primary" : "primary big"} disabled={!!busy} onClick={() => pick.current?.click()}>{label ?? "Add files or a zip"}</button></>
 }
 /** A small look at the start of a file. */
 const Preview = ({ doc }: { doc: Doc }) => {

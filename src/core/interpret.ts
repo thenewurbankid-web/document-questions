@@ -10,7 +10,7 @@ export type Reading =
   | { readonly kind: "query"; readonly query: Query; readonly notes: ReadonlyArray<string>; readonly skipped: ReadonlyArray<string> }
   | { readonly kind: "filter"; readonly rules: ReadonlyArray<Rule> }
   | { readonly kind: "clarify"; readonly ask: string; readonly choices: ReadonlyArray<Choice> }
-  | { readonly kind: "unknown"; readonly why: string; /** The figure that would settle it. */ readonly need?: { readonly kind: string; readonly prop?: string } }
+  | { readonly kind: "unknown"; readonly why: string; /** The figure that would settle it. */ readonly need?: { readonly kind: string; readonly prop?: string; readonly list?: boolean } }
 
 const stop = new Set("a an the of in on at by to for from with and or is are was were be been do does did done have has had tell me please show give list find get what which who whom whose how many much number no nos count total sum add up calculate compute all any each every there their its it i we you my our can could would should that this these those as per about then than more less after before since between without except excluding exclude not left only also same average mean highest lowest largest smallest biggest most least maximum minimum portion part details detail records record entries value values up nothing just make made makes been happen happened please pls are from adding added all both only missing lacking numbers nos about altogether just".split(" "))
 /** Letters only, with common spelling variants folded together (ksh/x, th/t, dh/d, ph/f, double letters). */
@@ -109,7 +109,10 @@ export const interpret = (text: string, v: Vocab, phrases: NonNullable<Guide["ph
   toks.forEach((x, i) => { if (!x.used && qualities.has(x.t)) { rules.push({ field: "quality", operator: negAt(i) ? "!=" : "=", value: x.t }); x.used = true } })
   if (/\b(left|remaining|unsold|for sale|balance)\b/.test(low)) {
     const free = ["available", "unsold", "vacant", "free"].find((q) => qualities.has(q))
-    if (!free) return { kind: "unknown", why: "Nothing in the files says which ones are still available. Add a list of everything that was for sale, and I can work out what is left." }
+    if (!free) {
+      const kind = nouns.find((n) => v.types.has(n.name))?.name, many = kind ? readable(plural(kind)) : "ones", prop = nouns.find((n) => props.get(n.name)?.kind === "num")?.name ?? (/\b(area|size|extent)\b/.test(low) ? "area" : undefined)
+      return { kind: "unknown", why: `Your files don't say which ${many} are still for sale, so I can't work out what is left. I need a list of all the ${many} that says which are available${prop ? `, with the ${readable(prop)} of each` : ""}.`, need: { kind: kind ?? "", ...(prop ? { prop } : {}), list: true } }
+    }
     type = undefined; rules.push({ field: "quality", operator: "=", value: free }); toks.forEach((x) => { if (/^(left|remaining|unsold|balance|sale)$/.test(x.t)) x.used = true })
   }
 
